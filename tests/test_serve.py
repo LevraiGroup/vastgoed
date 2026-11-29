@@ -113,7 +113,7 @@ class Server(unittest.TestCase):
         (root / "data" / "vbo_delft.json").write_text("{}", encoding="utf-8")
 
         self.klok = Klok()
-        self.server = serve.maak_server(0, host="127.0.0.1", map_=self.design,
+        self.server = serve.maak_server(0, host="127.0.0.1", map_=self.design, betaalslot=False,
                                         omgeving=dict(self.omgeving), klok=self.klok)
         stil = mock.patch.object(serve.Handler, "log_message", lambda *a, **k: None)
         stil.start()

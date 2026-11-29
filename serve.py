@@ -28,6 +28,11 @@ Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /
 met een geldige sessie. Het bestand staat in VASTGOED_BEWAARD of anders in bewaard.json op het
 Railway-volume (RAILWAY_VOLUME_MOUNT_PATH); zie bewaard.py.
 
+Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"): staat in
+config.yaml `betaalslot.actief` op true, dan geeft de server op elk pad alleen de slotpagina, ingelogd
+of niet. Geen dashboard, geen bestand uit design/, geen /api-antwoord en geen betaalde opzoeking.
+Openzetten is `actief: false` en pushen (elke push deployt). Een onleesbaar config.yaml houdt hem dicht.
+
 De poort komt uit PORT (Railway zet die); lokaal is het 8000. De pipeline draait hier nooit.
 
     python serve.py            # http://localhost:8000/
@@ -301,6 +306,75 @@ def te_vaak_melding(seconden: float) -> str:
     return TE_VAAK.format(minuten="1 minuut" if minuten == 1 else f"{minuten} minuten")
 
 
+SLOT_TITEL = "Dashboard vergrendeld · Levrai Vastgoed"
+SLOT_KOP = "Dashboard vergrendeld"
+SLOT_REGEL = "Ik zal het openzetten, volgt na betaling."  # Aymans woorden, ook op het werklijstslot (VA-96)
+SLOT_API = "Het dashboard is vergrendeld tot de betaling binnen is."
+
+
+def lees_betaalslot(config: Path = CONFIG) -> bool:
+    """
+    `betaalslot.actief` uit config.yaml. Ontbreekt het bestand of het blok, dan is het slot uit. Is het
+    bestand onleesbaar, of staat er iets anders dan true of false, dan blijft het dicht.
+    """
+    try:
+        if not Path(config).is_file():
+            return False
+        import yaml  # al een afhankelijkheid (requirements.txt)
+        with open(config, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f) or {}
+    except Exception as fout:  # noqa: BLE001 - niet te lezen: dicht, en zeggen waarom
+        print(f"LET OP: config.yaml niet te lezen ({type(fout).__name__}); het betaalslot blijft dicht.", flush=True)
+        return True
+    blok = cfg.get("betaalslot") if isinstance(cfg, dict) else None
+    if blok is None:
+        return False
+    actief = blok.get("actief") if isinstance(blok, dict) else None
+    if actief is False:
+        return False
+    if actief is not True:
+        print(f"LET OP: betaalslot.actief is {actief!r}, geen true of false; het betaalslot blijft dicht.", flush=True)
+    return True
+
+
+def slot_pagina() -> bytes:
+    """De pagina op elk pad zolang het betaalslot dicht is. Alles inline, niets uit design/."""
+    return f"""<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{html.escape(SLOT_TITEL)}</title>
+<style>
+  :root {{ --navy: #0f1f3d; --navy2: #182c52; --tekst: #f3f6fb; --zacht: #b9c4d8; --goud: #d9b45a; }}
+  * {{ box-sizing: border-box; }}
+  html, body {{ margin: 0; height: 100%; }}
+  body {{ background: radial-gradient(120% 90% at 50% 0%, var(--navy2), var(--navy)); color: var(--tekst);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display: flex; align-items: center; justify-content: center; padding: 16px; }}
+  main {{ max-width: 440px; width: 100%; text-align: center; padding: 40px 28px;
+         border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: rgba(255,255,255,.04); }}
+  svg {{ width: 56px; height: 56px; color: var(--goud); }}
+  h1 {{ font-size: 1.5rem; margin: 18px 0 8px; font-weight: 650; }}
+  p {{ margin: 0; color: var(--zacht); }}
+  small {{ display: block; margin-top: 28px; color: var(--zacht); opacity: .7; letter-spacing: .04em; }}
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+       stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10.5" width="16" height="10" rx="2"/>
+    <path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/><path d="M12 14.5v2.5"/></svg>
+  <h1>{html.escape(SLOT_KOP)}</h1>
+  <p>{html.escape(SLOT_REGEL)}</p>
+  <small>LEVRAI VASTGOED</small>
+</main>
+</body>
+</html>
+""".encode("utf-8")
+
+
 def login_pagina(fout: bool = False, gebruiker: str = "", melding: str = FOUTMELDING,
                  ongeldig: bool = True) -> bytes:
     """
@@ -332,7 +406,9 @@ class Handler(SimpleHTTPRequestHandler):
     timeout = SOCKET_TIMEOUT_SECONDEN
 
     def __init__(self, *args, instellingen: Instellingen, sessies: Sessies, pogingen: Pogingen,
-                 bewaker: betaald.Bewaker, opslag: bewaard.Opslag | None = None, **kwargs):
+                 bewaker: betaald.Bewaker, opslag: bewaard.Opslag | None = None, betaalslot: bool = False,
+                 **kwargs):
+        self.betaalslot = betaalslot
         self.instellingen = instellingen
         self.opslag = opslag or bewaard.Opslag(None)
         self.sessies = sessies
@@ -466,6 +542,8 @@ class Handler(SimpleHTTPRequestHandler):
     def _get(self, kop_alleen: bool):
         if self._naar_https():
             return
+        if self.betaalslot:
+            return self._stuur_slot(kop_alleen)
         pad = self._pad()
         if pad == PAD_OPZOEKEN:  # alleen POST; een link of prefetch kost nooit geld
             return self._stuur_json(HTTPStatus.METHOD_NOT_ALLOWED, {"fout": ALLEEN_POST, "kosten_cent": 0},
@@ -488,6 +566,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self._naar_https():
             return
+        if self.betaalslot:
+            return self._stuur_slot(False, lees_body=True)
         pad = self._pad()
         if pad == PAD_OPZOEKEN:
             return self._opzoeken()
@@ -596,6 +676,30 @@ class Handler(SimpleHTTPRequestHandler):
             return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "niet opgeslagen"})
         self._stuur_json(HTTPStatus.OK, {"panden": panden})
 
+    # ---------------------------------------------------------------- betaalslot
+    def _stuur_slot(self, kop_alleen: bool, lees_body: bool = False):
+        """Zolang het betaalslot dicht is: /api krijgt 402 met JSON, elk ander pad de slotpagina (200)."""
+        if lees_body:  # eerst de body lezen: een onbeantwoorde body laat Windows de verbinding resetten
+            try:
+                lengte = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                lengte = -1
+            if 0 < lengte <= MAX_PANDEN_VERZOEK:
+                self.rfile.read(lengte)
+            elif lengte != 0:
+                self.close_connection = True
+        if self._pad().startswith("/api/"):
+            return self._stuur_json(HTTPStatus.PAYMENT_REQUIRED, {"fout": SLOT_API, "kosten_cent": 0}, kop_alleen)
+        # 200, niet 402 of 503: de healthcheck van Railway (/login) moet blijven slagen.
+        inhoud = slot_pagina()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(inhoud)))
+        self.send_header("X-Robots-Tag", "noindex")
+        self.end_headers()
+        if not kop_alleen:
+            self.wfile.write(inhoud)
+
     def _uitloggen(self):
         self.sessies.beeindig(lees_cookie(self.headers.get("Cookie")))
         self._doorsturen("/login", cookie=self._cookie("", 0))
@@ -610,7 +714,7 @@ class Server(ThreadingHTTPServer):
 def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
                 omgeving: dict[str, str] | None = None, klok=time.time, config: Path = CONFIG,
                 output: Path = OUTPUT, bronnen: dict[str, betaald.Bron] | None = None,
-                log=None) -> ThreadingHTTPServer:
+                log=None, betaalslot: bool | None = None) -> ThreadingHTTPServer:
     """Een server die `map_` alleen na inloggen serveert, met de bewaker voor betaalde opzoekingen."""
     omgeving = omgeving if omgeving is not None else dict(os.environ)
     instellingen = Instellingen(omgeving)
@@ -623,14 +727,17 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     pad, reden = bewaard.opslag_pad(omgeving, BASIS)
     opslag = bewaard.Opslag(pad)
     opslag.reden = reden
+    slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
-                                sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag)
+                                sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag,
+                                betaalslot=slot)
     server = Server((host, poort), handler)
     server.instellingen = instellingen
     server.sessies = sessies
     server.pogingen = pogingen
     server.bewaker = bewaker
     server.opslag = opslag
+    server.betaalslot = slot
     return server
 
 
@@ -643,6 +750,9 @@ def main() -> int:
         return 1
     poort = poort_uit_omgeving()
     server = maak_server(poort)
+    if server.betaalslot:
+        print("BETAALSLOT DICHT: elk pad geeft de slotpagina, geen dashboard en geen opzoekingen "
+              "(config.yaml betaalslot.actief).", flush=True)
     ins = server.instellingen
     for regel in ins.waarschuwingen():
         print(regel, flush=True)

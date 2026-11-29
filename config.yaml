@@ -197,3 +197,9 @@ planning:
   dagcontrole:
     actief: false               # true pas als de nachtelijke controle echt is ingepland (VA-77)
     tijd: null                  # Amsterdamse tijd als tekst tussen aanhalingstekens, bijvoorbeeld "03:00"
+
+# Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"). Op true geeft
+# serve.py op elk pad alleen de slotpagina, ingelogd of niet: geen dashboard, geen opzoekingen.
+# Openzetten: false, committen en pushen (elke push deployt).
+betaalslot:
+  actief: true
