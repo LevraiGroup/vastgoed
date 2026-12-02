@@ -200,6 +200,7 @@ planning:
 
 # Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"). Op true geeft
 # serve.py op elk pad alleen de slotpagina, ingelogd of niet: geen dashboard, geen opzoekingen.
-# Openzetten: false, committen en pushen (elke push deployt).
+# Openzetten: false, committen en pushen (elke push deployt). Open sinds 12-02 (Ayman); het werklijstslot
+# van 5 panden (werklijst.vrij_zichtbaar) blijft staan.
 betaalslot:
-  actief: true
+  actief: false

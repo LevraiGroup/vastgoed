@@ -41,8 +41,9 @@ class LeesBetaalslot(unittest.TestCase):
             self.assertTrue(serve.lees_betaalslot(self.schrijf("betaalslot: true\n")))
             self.assertTrue(serve.lees_betaalslot(self.schrijf("betaalslot: [\n")))
 
-    def test_het_echte_config_houdt_het_dashboard_dicht(self):
-        self.assertTrue(serve.lees_betaalslot(serve.CONFIG))
+    def test_het_echte_config_zet_het_dashboard_open(self):
+        # Ayman 12-02: het betaalslot is open; het werklijstslot van 5 panden blijft (zie tests/test_dashboard_slot.py).
+        self.assertFalse(serve.lees_betaalslot(serve.CONFIG))
 
 
 class Slot(unittest.TestCase):
