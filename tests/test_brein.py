@@ -181,12 +181,12 @@ class Menu(unittest.TestCase):
         html, p = bouw(cfg_basis())
         self.assertEqual([a["href"] for a in p.menu],
                          ["index.html#kantoor", "index.html#kerncijfers", "brein.html", "index.html#voorraad",
-                          "index.html#werklijst", "index.html#bewaard"])   # Bewaarde panden in Mijn selectie
-        self.assertEqual([a.get("aria-current") for a in p.menu], [None, None, "page", None, None, None])
+                          "index.html#werklijst", "index.html#bewaard", "index.html#opvolging"])   # Bewaarde panden en Leads in Mijn selectie
+        self.assertEqual([a.get("aria-current") for a in p.menu], [None, None, "page", None, None, None, None])
         # elk anker bestaat op het dashboard van dezelfde lijst
         from test_dashboard_menu import Pagina as DashPagina, gebouwd
         # gebouwd() is Delft; 'werklijst' en 'bewaard' (VA-91) staan alleen op de landelijke pagina
-        ids = DashPagina(gebouwd()).ids + ["werklijst", "bewaard"]
+        ids = DashPagina(gebouwd()).ids + ["werklijst", "bewaard", "opvolging"]
         for a in p.menu:
             if "#" in a["href"]:
                 self.assertIn(a["href"].split("#")[1], ids)

@@ -89,7 +89,7 @@ class Menu(unittest.TestCase):
     def test_volgorde_in_de_groep(self):
         menu = bd.menu_voor("werklijst")
         self.assertEqual(menu[1]["items"], [("voorraad", "Voorraad"), ("werklijst", "Werklijst")])
-        self.assertEqual(menu[2], {"groep": "Mijn selectie", "id": "g-selectie", "items": [("bewaard", "Bewaarde panden")]})
+        self.assertEqual(menu[2], {"groep": "Mijn selectie", "id": "g-selectie", "items": [("bewaard", "Bewaarde panden"), ("opvolging", "Leads")]})
         self.assertIs(bd.menu_voor("proefresultaat"), bd.MENU)   # de stadsbouw: geen woorden van Lumi voor dat deel
 
     def test_telling_in_het_menu(self):
@@ -148,7 +148,7 @@ class Gebouwd(unittest.TestCase):
         p = Pagina(self.html)
         self.assertEqual(kapotte_links(self.html), [])
         self.assertEqual([a["href"][1:] for a in p.menu], [d["id"] for d in p.delen])
-        self.assertEqual([d["id"] for d in p.delen], ["kantoor", "kerncijfers", "voorraad", "werklijst", "bewaard"])
+        self.assertEqual([d["id"] for d in p.delen], ["kantoor", "kerncijfers", "voorraad", "werklijst", "bewaard", "opvolging"])
         self.assertEqual(len(set(p.ids)), len(p.ids), "dubbele ids")
         self.assertEqual(re.findall(r"__[A-Z][A-Z0-9_]*__", self.html), [])
 

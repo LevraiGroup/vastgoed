@@ -100,6 +100,8 @@ class Gebouwd(unittest.TestCase):
         self.assertEqual(regels, ["const {kpi:KPI, cats:CATS, facts:FACTS, leads:ALLE_LEADS, budget:BUDGET} = PAYLOAD;",
                                   "const LEADS = PAYLOAD.slot ? ALLE_LEADS.slice(0, PAYLOAD.slot.n) : ALLE_LEADS;",
                                   # Ayman 11-17: een pand dat al bewaard is, opent op Bewaarde panden, ook achter het slot.
+                                  "const PER = new Map(ALLE_LEADS.map(d => [String(d.id), d]));",
+                                  # Ayman 12-03: hetzelfde voor een pand in de leadadministratie (pagina Leads).
                                   "const PER = new Map(ALLE_LEADS.map(d => [String(d.id), d]));"])
         self.assertIn("if (DELEN.includes(start)) ga(start, false);", t)   # een adres opent een deel, nooit een pand
 

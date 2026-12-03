@@ -58,6 +58,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import betaald
 import bewaard
+import leads as leadsmod
 
 BASIS = Path(__file__).resolve().parent
 DESIGN = BASIS / "design"
@@ -66,6 +67,7 @@ CONFIG = BASIS / "config.yaml"
 OUTPUT = BASIS / "output"
 PAD_OPZOEKEN = "/api/opzoeken"
 PAD_PANDEN = "/api/panden"
+PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
 STANDAARD_POORT = 8000
@@ -298,6 +300,10 @@ ALLEEN_POST = "Opzoeken kan alleen met de knop op het dashboard. Er is niets opg
 PANDEN_INLOG = "Log eerst in. Er is niets bewaard."
 PANDEN_ANDERE_SITE = "Dit verzoek komt niet van het dashboard. Er is niets bewaard."
 PANDEN_ONGELDIG = "Dit verzoek past niet bij de bewaarde panden. Er is niets bewaard."
+LEADS_INLOG = "Log eerst in. Er is niets opgeslagen."
+LEADS_ANDERE_SITE = "Dit verzoek komt niet van het dashboard. Er is niets opgeslagen."
+LEADS_GEEN_OPSLAG = "De leadadministratie heeft geen vaste opslag op de server. Er is niets opgeslagen."
+MAX_LEAD_VERZOEK = 20_000  # bytes; één lead met een lange notitie
 ONGELDIG_VERZOEK = "Het verzoek noemt alleen een bron en een bag_pand_id. Er is niets opgevraagd."
 
 
@@ -407,8 +413,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def __init__(self, *args, instellingen: Instellingen, sessies: Sessies, pogingen: Pogingen,
                  bewaker: betaald.Bewaker, opslag: bewaard.Opslag | None = None, betaalslot: bool = False,
-                 **kwargs):
+                 leads: leadsmod.Opslag | None = None, **kwargs):
         self.betaalslot = betaalslot
+        self.leads = leads or leadsmod.Opslag(None)
         self.instellingen = instellingen
         self.opslag = opslag or bewaard.Opslag(None)
         self.sessies = sessies
@@ -552,6 +559,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._doorsturen("/")
         if pad == PAD_PANDEN:
             return self._panden_lezen(kop_alleen)
+        if pad == PAD_LEADS:
+            return self._leads_lezen(kop_alleen)
         if pad == "/login":
             if self._ingelogd():
                 return self._doorsturen("/")
@@ -573,6 +582,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._opzoeken()
         if pad == PAD_PANDEN:
             return self._panden_wijzigen()
+        if pad == PAD_LEADS:
+            return self._leads_wijzigen()
         if pad not in ("/login", "/uitloggen"):
             return self._doorsturen("/login")
         if not self._zelfde_herkomst():
@@ -676,6 +687,48 @@ class Handler(SimpleHTTPRequestHandler):
             return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "niet opgeslagen"})
         self._stuur_json(HTTPStatus.OK, {"panden": panden})
 
+    # ---------------------------------------------------------------- leadadministratie
+    def _leads_lezen(self, kop_alleen: bool):
+        if not self._ingelogd():
+            return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": LEADS_INLOG}, kop_alleen)
+        if not self.leads.aan:
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": LEADS_GEEN_OPSLAG}, kop_alleen)
+        try:
+            alle = self.leads.alles()
+        except Exception as fout:  # noqa: BLE001 - onleesbaar: zeggen, niet raden
+            print(f"LET OP: leads niet te lezen ({type(fout).__name__}: {fout})", flush=True)
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "opslag onleesbaar"}, kop_alleen)
+        self._stuur_json(HTTPStatus.OK, {"leads": alle, "stand": leadsmod.stand(alle)}, kop_alleen)
+
+    def _leads_wijzigen(self):
+        if not self._ingelogd():
+            return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": LEADS_INLOG})
+        if not self._zelfde_herkomst():
+            return self._stuur_json(HTTPStatus.FORBIDDEN, {"fout": LEADS_ANDERE_SITE})
+        if not self.leads.aan:
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": LEADS_GEEN_OPSLAG})
+        try:
+            lengte = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            lengte = -1
+        if not 0 < lengte <= MAX_LEAD_VERZOEK:
+            self.close_connection = True
+            return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": "Dit verzoek past niet. Er is niets opgeslagen."})
+        try:
+            verzoek = json.loads(self.rfile.read(lengte).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            verzoek = None
+        if not isinstance(verzoek, dict) or set(verzoek) != {"id", "waarde"}:
+            return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": "Dit verzoek past niet. Er is niets opgeslagen."})
+        try:
+            alle = self.leads.zet(verzoek["id"], verzoek["waarde"])
+        except leadsmod.Ongeldig as fout:
+            return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": f"Niet opgeslagen: {fout}."})
+        except Exception as fout:  # noqa: BLE001 - niet op schijf: zeggen
+            print(f"LET OP: leads niet te schrijven ({type(fout).__name__}: {fout})", flush=True)
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "Niet opgeslagen: de server kon niet schrijven."})
+        self._stuur_json(HTTPStatus.OK, {"leads": alle, "stand": leadsmod.stand(alle)})
+
     # ---------------------------------------------------------------- betaalslot
     def _stuur_slot(self, kop_alleen: bool, lees_body: bool = False):
         """Zolang het betaalslot dicht is: /api krijgt 402 met JSON, elk ander pad de slotpagina (200)."""
@@ -727,16 +780,20 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     pad, reden = bewaard.opslag_pad(omgeving, BASIS)
     opslag = bewaard.Opslag(pad)
     opslag.reden = reden
+    pad_l, reden_l = leadsmod.opslag_pad(omgeving, BASIS)
+    leads = leadsmod.Opslag(pad_l)
+    leads.reden = reden_l
     slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
                                 sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag,
-                                betaalslot=slot)
+                                betaalslot=slot, leads=leads)
     server = Server((host, poort), handler)
     server.instellingen = instellingen
     server.sessies = sessies
     server.pogingen = pogingen
     server.bewaker = bewaker
     server.opslag = opslag
+    server.leads = leads
     server.betaalslot = slot
     return server
 
@@ -771,6 +828,8 @@ def main() -> int:
     op = server.opslag
     print(f"Bewaarde panden: {op.pad if op.aan else 'in de browser'}"
           f"{'' if op.aan else ' (' + op.reden + ')'}.", flush=True)
+    ld = server.leads
+    print(f"Leadadministratie: {ld.pad if ld.aan else 'uit (' + ld.reden + ')'}.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

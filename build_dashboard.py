@@ -28,6 +28,7 @@ import nederland
 import snapshots
 from bronnen import koopsom as koopsom_bron
 from bronnen import kvk as kvk_bron
+import leads as leadsmod
 from gebieden import resolve, slug
 from selectie import load_config, naar_100
 
@@ -964,6 +965,106 @@ def bewaard_html(lijst: str) -> str:
     <!-- einde BEWAARDE PANDEN -->'''
 # --------------------------------------------------------------- einde bewaren en verbergen (VA-90)
 
+# --------------------------------------------------------------- leadadministratie (Ayman 12-03)
+# "een leadgeneratie erbij koppelen: aangeschreven, gebeld, geclosed ja/nee, stand van zaken opbrengsten".
+# Per pand een blok Opvolging in het pandvenster, en een eigen pagina Leads met de stand van zaken. De
+# administratie staat op de server (leads.py, /api/leads), gedeeld door iedereen met de Levrai-inlog.
+LEADS_PAGINA = ("opvolging", "Leads")
+LEADS_TEKST = {
+    "kop": "Opvolging",
+    "uitleg": "Houd hier bij of dit pand is aangeschreven en gebeld, en hoe het afliep. Iedereen met de inlog ziet hetzelfde.",
+    "aangeschreven": "Aangeschreven op",
+    "gebeld": "Gebeld op",
+    "uitkomst": "Uitkomst",
+    "uitkomst.open": "Nog open",
+    "uitkomst.geclosed": "Geclosed (ja)",
+    "uitkomst.afgewezen": "Afgewezen (nee)",
+    "opbrengst": "Opbrengst in €",
+    "notitie": "Notitie",
+    "vandaag": "Vandaag",
+    "bewaar": "Opslaan",
+    "wis": "Wis opvolging",
+    "bezig": "Bezig met opslaan…",
+    "bewaard": "Opgeslagen.",
+    "gewist": "Opvolging gewist.",
+    "laden": "Opvolging laden…",
+    "geenServer": "De leadadministratie is niet bereikbaar. Er is niets opgeslagen.",
+    "opbrengst.fout": "Vul de opbrengst in als bedrag, bijvoorbeeld 2500 of 2500,50.",
+    "bijgewerkt": "Laatst bijgewerkt op {datum}.",
+    "pagina.zin": "Wie is aangeschreven, wie is gebeld, wat is geclosed, en wat het heeft opgebracht.",
+    "tel.leads": "In opvolging",
+    "tel.aangeschreven": "Aangeschreven",
+    "tel.gebeld": "Gebeld",
+    "tel.geclosed": "Geclosed",
+    "tel.afgewezen": "Afgewezen",
+    "tel.conversie": "Conversie",
+    "tel.opbrengst": "Opbrengst",
+    "conversie.uitleg": "Conversie is geclosed gedeeld door geclosed plus afgewezen; open leads tellen niet mee.",
+    "filter": "Toon",
+    "filter.alle": "Alle",
+    "leeg": "Nog geen leads in opvolging. Open een pand en vul onder Opvolging in wanneer het is aangeschreven of gebeld.",
+    "leeg.filter": "Geen leads met deze uitkomst.",
+    "kol.adres": "Adres",
+    "kol.aangeschreven": "Aangeschreven",
+    "kol.gebeld": "Gebeld",
+    "kol.uitkomst": "Uitkomst",
+    "kol.opbrengst": "Opbrengst",
+    "kol.notitie": "Notitie",
+    "weg": "Niet in deze werklijst",
+    "geen": "—",
+    "terug": "Terug naar de werklijst",
+}
+
+
+GETAL = ' class="getal"'
+
+
+def leads_html(lijst: str) -> str:
+    """De eigen pagina #leads; leeg voor een bouw zonder deze pagina (net als Bewaarde panden)."""
+    if lijst != LIJST_LANDELIJK[0]:
+        return ""
+    t = {k: escape(v) for k, v in LEADS_TEKST.items()}
+    tel = ("leads", "aangeschreven", "gebeld", "geclosed", "afgewezen", "conversie", "opbrengst")
+    tegels = "".join(f'<div class="bwp-tegel{" eerste" if k == "opbrengst" else ""}"><b id="ldTel-{k}">–</b>'
+                     f'<span>{t["tel." + k]}</span></div>' for k in tel)
+    opties = "".join(f'<option value="{w}">{t[s]}</option>' for w, s in
+                     (("", "filter.alle"), ("open", "uitkomst.open"), ("geclosed", "uitkomst.geclosed"),
+                      ("afgewezen", "uitkomst.afgewezen")))
+    kols = "".join(f'<th scope="col"{GETAL if k == "opbrengst" else ""}>{t["kol." + k]}</th>'
+                   for k in ("adres", "aangeschreven", "gebeld", "uitkomst", "opbrengst", "notitie"))
+    return f'''
+    <!-- LEADS (Ayman 12-03) -->
+    <section class="deel pagina bwp-pagina ld-pagina" id="opvolging" aria-labelledby="t-leads" tabindex="-1">
+      <header class="kop bwp-held">
+        <span class="bwp-scan" aria-hidden="true"></span>
+        <div class="kop-rij">
+          <p class="kruimel">Levrai Vastgoed<span aria-hidden="true">/</span><b>Leads</b></p>
+          <span class="kop-meta" id="ldMeta"></span>
+        </div>
+        <div class="bwp-kopkern">
+          <div>
+            <h2 class="titel" id="t-leads">Leads</h2>
+            <p class="kop-zin">{t["pagina.zin"]}</p>
+          </div>
+        </div>
+        <div class="bwp-tel ld-tel">{tegels}</div>
+        <p class="ld-uitleg">{t["conversie.uitleg"]}</p>
+        <a class="bwp-terug" href="#{LIJST_LANDELIJK[0]}"><span aria-hidden="true">←</span>{t["terug"]}</a>
+      </header>
+      <div class="ld">
+        <div class="ld-balk">
+          <label>{t["filter"]} <select id="ldFilter">{opties}</select></label>
+          <div class="bw-status" id="ldStatus" role="status"></div>
+        </div>
+        <div class="wl-leeg" id="ldLeeg" hidden><p></p></div>
+        <div class="ld-tabel-rol"><table class="ld-tabel" id="ldTabel" hidden>
+          <thead><tr>{kols}<th scope="col"><span class="vh">Pand</span></th></tr></thead>
+          <tbody id="ldRijen"></tbody>
+        </table></div>
+      </div>
+    </section>
+    <!-- einde LEADS -->'''
+
 # --------------------------------------------------------------- planning (VA-86)
 # Ayman: "wanneer de nieuwe run weer is" en "bovenaan ... wanneer de volgende scrape plaatsvindt". Bovenaan
 # het Kantoor, naast Bron en Peildatum: van welke maand de werklijst is, wanneer de volgende maandrun is
@@ -1684,7 +1785,7 @@ def menu_voor(lijst: str) -> list[dict]:
     # Bewaarde panden is een eigen pagina (Ayman 11-17), dus een eigen groep onder Panden, niet tussen de delen
     # van de lange scroll. Op de pagina staat het deel ook als laatste, zodat menu en delen dezelfde volgorde houden.
     return [dict(g, items=[LIJST_LANDELIJK if doel == "proefresultaat" else (doel, naam) for doel, naam in g["items"]])
-            for g in MENU] + [{"groep": "Mijn selectie", "id": "g-selectie", "items": [BEWAARD]}]
+            for g in MENU] + [{"groep": "Mijn selectie", "id": "g-selectie", "items": [BEWAARD, LEADS_PAGINA]}]
 
 
 def menu_html(lijst: str = "proefresultaat", hier: str | None = None) -> str:
@@ -2779,6 +2880,37 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
     .bwp-tegel b{font-size:24px}
   }
   /* ===================== einde BEWAARDE PANDEN ===================== */
+  /* ===================== LEADS (Ayman 12-03) ===================== */
+  .ld-tel{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .ld-tel .bwp-tegel b{font-size:24px}
+  .ld-uitleg{position:relative;margin:10px 0 0;font-size:12px;color:var(--nav-tekst)}
+  .ld-balk{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 12px;font-size:13px}
+  .ld-balk select{font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--ring);background:var(--surface);color:var(--ink)}
+  .ld-tabel-rol{overflow-x:auto}
+  .ld-tabel{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface);border-radius:12px;overflow:hidden}
+  .ld-tabel[hidden]{display:none}
+  .ld-tabel th,.ld-tabel td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--ring);vertical-align:top}
+  .ld-tabel th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+  .ld-tabel .getal{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ld-tabel td.ld-notitie{max-width:28ch;color:var(--ink-2);overflow-wrap:anywhere}
+  .ld-tabel .ld-weg{display:block;font-size:11.5px;color:var(--ink-2)}
+  .ld-uk{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-2)}
+  .ld-uk.geclosed{background:color-mix(in srgb,#1f9d63 18%,transparent);color:#137a4b}
+  .ld-uk.afgewezen{background:color-mix(in srgb,#c2410c 16%,transparent);color:#9a3412}
+  .ld-tabel button{font:inherit;font-size:12.5px;font-weight:600;color:#fff;background:var(--s1);border:0;border-radius:8px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+  .pand-ld .ld-velden{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin:0 0 10px}
+  .pand-ld label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--ink-2)}
+  .pand-ld label.breed{grid-column:1/-1}
+  .pand-ld input,.pand-ld select,.pand-ld textarea{font:inherit;font-size:13px;font-weight:400;color:var(--ink);background:var(--surface);
+    border:1px solid var(--ring);border-radius:8px;padding:6px 8px;min-width:0}
+  .pand-ld textarea{min-height:60px;resize:vertical}
+  .pand-ld .ld-dat{display:flex;gap:6px}
+  .pand-ld .ld-dat input{flex:1}
+  .pand-ld .ld-dat button{background:var(--surface);color:var(--ink);border:1px solid var(--ring);font-weight:500;padding:4px 8px}
+  .pand-ld .ld-knoppen{display:flex;gap:8px;flex-wrap:wrap}
+  .pand-ld .ld-knoppen .ld-wis{background:transparent;color:var(--ink-2);border:1px solid var(--ring)}
+  @media (max-width:800px){ .ld-tel{grid-template-columns:repeat(2,minmax(0,1fr))} .pand-ld .ld-velden{grid-template-columns:minmax(0,1fr)} }
+  /* ===================== einde LEADS ===================== */
   /* ===================== SLOT (VA-96): de panden na de eerste n, achter één blok ===================== */
   .slot-blok{position:relative;margin-top:14px;border-radius:14px;overflow:hidden;border:1px solid var(--ring);
     background:var(--surface)}
@@ -2917,6 +3049,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
       </p>
     </section>
 __BEWAARD__
+__LEADS__
   </main>
 </div>
 <div id="tt"></div>
@@ -3392,6 +3525,7 @@ function openPand(d, opener) {
   romp.appendChild(links);
   romp.appendChild(kvkSectie(d));   // VA-56: de KVK-knop, met de prijs vóór de klik
   romp.appendChild(kadasterSectie(d));   // VA-83: de Kadaster-knop, € 0,45 vóór de klik
+  romp.appendChild(LD.sectie(d));   // Ayman 12-03: aangeschreven, gebeld, uitkomst, opbrengst
   const dl = maak("dl", "pand-velden");
   det.w.forEach((nr, i) => {
     const v = WAARDEN[nr];
@@ -3702,6 +3836,117 @@ const BWP_REKEN = (() => {
   const categorie = c => typeof c === "string" && /^[A-E]$/.test(c) ? c : null;
   const score = s => typeof s === "number" && Number.isFinite(s) ? s : null;
   return {sindsDatum, peilDatum, volgorde, adres, categorie, score};
+})();
+/* Leadadministratie (Ayman 12-03): per pand aangeschreven, gebeld, uitkomst en opbrengst; de pagina #leads toont de
+   stand van zaken. Alles staat op de server (/api/leads, leads.py); zonder server zegt de pagina dat, en bewaart niets. */
+const LD = (() => {
+  const T = (PAYLOAD.leadadmin || {}).tekst || {}, $ = id => document.getElementById(id);
+  const PER = new Map(ALLE_LEADS.map(d => [String(d.id), d]));
+  let leads = null, stand = null, fout = "";
+  const euroTekst = c => "€ " + (c / 100).toLocaleString("nl-NL", {minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2});
+  const vandaag = () => { const n = new Date(), z = x => String(x).padStart(2, "0"); return `${n.getFullYear()}-${z(n.getMonth() + 1)}-${z(n.getDate())}`; };
+  const ukNaam = u => T["uitkomst." + (u || "open")] || u;
+  function ontvang(j) { leads = j.leads || {}; stand = j.stand || null; fout = ""; teken(); }
+  function haal() {
+    if (typeof fetch !== "function") { fout = T.geenServer; return teken(); }
+    return fetch("/api/leads", {credentials: "same-origin", cache: "no-store"})
+      .then(r => r.json().catch(() => null).then(j => { if (r.ok && j) ontvang(j); else { fout = (j && j.fout) || T.geenServer; teken(); } }))
+      .catch(() => { fout = T.geenServer; teken(); });
+  }
+  function bewaar(id, waarde) {
+    return fetch("/api/leads", {method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: String(id), waarde})})
+      .then(r => r.json().catch(() => null).then(j => { if (r.ok && j) { ontvang(j); return null; } return (j && j.fout) || T.geenServer; }))
+      .catch(() => T.geenServer);
+  }
+  // "2.500,50", "2500.5", "€ 2500" -> centen; leeg -> null; onzin -> NaN
+  function centen(tekst) {
+    let t = String(tekst || "").replace(/[€\s]/g, "");
+    if (!t) return null;
+    if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    else t = t.replace(/,/g, "");
+    if (!/^\d+(\.\d{1,2})?$/.test(t)) return NaN;
+    return Math.round(parseFloat(t) * 100);
+  }
+  function sectie(d) {
+    const id = String(d.id), sec = maak("section", "pand-kvk pand-ld"); sec.setAttribute("aria-label", T.kop);
+    sec.append(maak("h3", null, T.kop), maak("p", null, T.uitleg));
+    const status = maak("p", "kvk-stand"); status.setAttribute("role", "status");
+    const velden = maak("div", "ld-velden");
+    const veld = (label, el, cls) => { const l = maak("label", cls, label); l.appendChild(el); velden.appendChild(l); return el; };
+    const datum = label => {
+      const w = maak("div", "ld-dat"), inp = maak("input"); inp.type = "date";
+      const k = maak("button", null, T.vandaag); k.type = "button"; k.addEventListener("click", () => { inp.value = vandaag(); });
+      w.append(inp, k); const l = maak("label", null, label); l.appendChild(w); velden.appendChild(l); return inp;
+    };
+    const aan = datum(T.aangeschreven), bel = datum(T.gebeld);
+    const uk = maak("select"); ["open", "geclosed", "afgewezen"].forEach(w => { const o = maak("option", null, ukNaam(w)); o.value = w; uk.appendChild(o); });
+    veld(T.uitkomst, uk);
+    const opb = maak("input"); opb.inputMode = "decimal"; opb.autocomplete = "off"; const opbL = veld(T.opbrengst, opb);
+    const not = maak("textarea"); not.maxLength = T.maxNotitie || 0; veld(T.notitie, not, "breed");
+    const zichtbaar = () => { opb.disabled = uk.value !== "geclosed"; opb.closest("label").hidden = uk.value !== "geclosed"; };
+    uk.addEventListener("change", zichtbaar);
+    const knoppen = maak("div", "ld-knoppen"), opslaan = maak("button", null, T.bewaar), wis = maak("button", "ld-wis", T.wis);
+    opslaan.type = wis.type = "button"; knoppen.append(opslaan, wis);
+    sec.append(velden, knoppen, status);
+    function vul() {
+      const v = (leads || {})[id] || {};
+      aan.value = v.aangeschreven || ""; bel.value = v.gebeld || ""; uk.value = v.uitkomst || "open";
+      opb.value = v.opbrengst_cent != null ? (v.opbrengst_cent / 100).toLocaleString("nl-NL", {maximumFractionDigits: 2}) : "";
+      not.value = v.notitie || ""; zichtbaar();
+      status.textContent = fout ? fout : v.bijgewerkt ? zet(T.bijgewerkt, {datum: datumNL(v.bijgewerkt)}) : "";
+    }
+    const alles = [aan, bel, uk, opb, not, opslaan, wis];
+    const bezig = b => alles.forEach(e => { e.disabled = b; }) || (!b && zichtbaar());
+    function stuur(waarde, klaar) {
+      bezig(true); status.textContent = T.bezig;
+      bewaar(id, waarde).then(f => { bezig(false); if (f) status.textContent = f; else { vul(); status.textContent = klaar; } });
+    }
+    opslaan.addEventListener("click", () => {
+      const c = uk.value === "geclosed" ? centen(opb.value) : null;
+      if (Number.isNaN(c)) { status.textContent = T["opbrengst.fout"]; opb.focus(); return; }
+      stuur({aangeschreven: aan.value || null, gebeld: bel.value || null, uitkomst: uk.value, opbrengst_cent: c,
+             notitie: not.value, hoofdadres: (d.detail && d.detail.titel) || d.a || "", woonplaats: d.wp || ""}, T.bewaard);
+    });
+    wis.addEventListener("click", () => stuur(null, T.gewist));
+    if (leads === null && !fout) { status.textContent = T.laden; bezig(true); haal().then(() => { if (sec.isConnected) { bezig(false); vul(); } }); }
+    else vul();
+    if (fout) bezig(true);
+    return sec;
+  }
+  // De pagina #leads
+  const sec = $("opvolging"), rijen = $("ldRijen"), tabel = $("ldTabel"), leeg = $("ldLeeg"), filter = $("ldFilter"), regel = $("ldStatus");
+  function teken() {
+    if (!sec) return;
+    const zetTel = (k, w) => { const b = $("ldTel-" + k); if (b) b.textContent = w; };
+    regel.textContent = fout;
+    const s = stand || {};
+    ["leads", "aangeschreven", "gebeld", "geclosed", "afgewezen"].forEach(k => zetTel(k, stand ? String(s[k] || 0) : "–"));
+    zetTel("conversie", stand && s.conversie_pct != null ? s.conversie_pct + "%" : "–");
+    zetTel("opbrengst", stand ? euroTekst(s.opbrengst_cent || 0) : "–");
+    rijen.textContent = "";
+    const alle = Object.entries(leads || {}).filter(([, v]) => !filter.value || v.uitkomst === filter.value)
+      .sort(([, a], [, b]) => String(b.bijgewerkt || "").localeCompare(String(a.bijgewerkt || "")));
+    alle.forEach(([id, v]) => {
+      const d = PER.get(id), tr = maak("tr"), td = (tekst, cls) => { const c = maak("td", cls, tekst); tr.appendChild(c); return c; };
+      const adr = td(v.hoofdadres || id); if (!d) adr.appendChild(maak("span", "ld-weg", T.weg));
+      td(v.aangeschreven ? datumNL(v.aangeschreven) : T.geen); td(v.gebeld ? datumNL(v.gebeld) : T.geen);
+      td("").appendChild(maak("span", "ld-uk " + (v.uitkomst || "open"), ukNaam(v.uitkomst)));
+      td(v.opbrengst_cent != null ? euroTekst(v.opbrengst_cent) : T.geen, "getal");
+      td(v.notitie || "", "ld-notitie");
+      const k = td("");
+      if (d && d.detail) { const o = maak("button", "pand-open", PAND_TEKST.open); o.type = "button";
+        o.setAttribute("aria-haspopup", "dialog"); o.setAttribute("aria-label", PAND_TEKST.openLabel(d.detail.titel));
+        o.addEventListener("click", () => openPand(d, o)); k.appendChild(o); }
+      rijen.appendChild(tr);
+    });
+    tabel.hidden = !alle.length; leeg.hidden = !!alle.length || !!fout;
+    leeg.querySelector("p").textContent = Object.keys(leads || {}).length ? T["leeg.filter"] : T.leeg;
+    $("ldMeta").textContent = stand ? `${s.leads} in opvolging` : "";
+  }
+  if (sec) { filter.addEventListener("change", teken); haal(); }
+  return {sectie};
 })();
 const BWP = (() => {
   const sec = document.getElementById("bewaard");
@@ -6190,7 +6435,8 @@ def render(payload: dict) -> str:
     payload = {**payload, "kaartfoto": payload.get("kaartfoto") or kaartfoto_tekst(),  # elke kaart (VA-71)
                "bewaar": payload.get("bewaar") or bewaar_blok([]),  # elke kaart en elk pand (VA-90)
                "kvk": payload.get("kvk") or kvk_blok(),  # de KVK-knop per pand (VA-56)
-               "kadaster": payload.get("kadaster") or kadaster_blok()}  # de Kadaster-knop per pand (VA-83)
+               "kadaster": payload.get("kadaster") or kadaster_blok(),  # de Kadaster-knop per pand (VA-83)
+               "leadadmin": {"tekst": {**LEADS_TEKST, "maxNotitie": leadsmod.MAX_NOTITIE}}}  # de leadadministratie (Ayman 12-03)
     tip = payload["peildatum_tip"]
     # Zonder 'pagina' (een payload van vóór VA-39, of een test) de teksten van een gebied als Delft.
     pg = payload.get("pagina") or pagina(
@@ -6212,6 +6458,7 @@ def render(payload: dict) -> str:
             .replace("__FILTER__", filter_html(payload.get("filter"), KAARTFOTO_TEKST["bron"]))
             .replace("__MENU__", menu_html(lijst))
             .replace("__BEWAARD__", bewaard_html(lijst))
+            .replace("__LEADS__", leads_html(lijst))
             .replace("__PLANNING__", planning_paneel(payload.get("planning")))
             .replace("__SLOT__", slot_html(payload.get("slot")))
             .replace("__BAND__", band[0]).replace("__TRAP__", band[1]).replace("__KAART__", band[2])

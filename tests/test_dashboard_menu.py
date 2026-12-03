@@ -293,7 +293,7 @@ class EchtePagina(unittest.TestCase):
     def test_gebouwde_pagina_nederland(self):
         with mock.patch.object(bd, "load_config", gekozen(True)):
             html = bd.render(bd.bouw_payload())
-        self.controleer(html, "bewaard")   # Bewaarde panden is een eigen pagina, als laatste (Ayman 11-17)
+        self.controleer(html, "opvolging")   # Bewaarde panden en Leads zijn eigen pagina's, als laatste (Ayman 11-17, 12-03)
         self.assertIn("<title>Levrai · Pandenselectie — Nederland</title>", html)
         self.assertIn('<p class="merk-sub">Pandenselectie&nbsp;·&nbsp;Nederland</p>', html)
         self.assertIn('<div class="pill">Bron: PDOK BAG GeoPackage</div>', html)
@@ -315,7 +315,7 @@ class MenuLandelijk(unittest.TestCase):
                                          ("brein", "Brein")]),
                           ("Panden", [("voorraad", "Voorraad"), ("werklijst", "Werklijst")]),
                           # Bewaarde panden: een eigen pagina in een eigen groep (Ayman 11-17)
-                          ("Mijn selectie", [("bewaard", "Bewaarde panden")])])
+                          ("Mijn selectie", [("bewaard", "Bewaarde panden"), ("opvolging", "Leads")])])
         self.assertIs(bd.menu_voor("proefresultaat"), bd.MENU)
 
     def test_landelijke_koppen(self):
