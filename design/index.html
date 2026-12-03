@@ -817,8 +817,9 @@
     .bwp-tel{grid-template-columns:repeat(2,minmax(0,1fr))}
     .bwp-tegel b{font-size:24px}
   }
-  .ld-tel{grid-template-columns:repeat(7,minmax(0,1fr))}
-  .ld-tel .bwp-tegel b{font-size:24px}
+  .ld-tel{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+  .ld-tel .bwp-tegel b{font-size:22px;white-space:nowrap}
+  .ld-tel .bwp-tegel span{overflow-wrap:normal;hyphens:auto}
   .ld-uitleg{position:relative;margin:10px 0 0;font-size:12px;color:var(--nav-tekst)}
   .ld-balk{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 12px;font-size:13px}
   .ld-balk select{font:inherit;padding:5px 8px;border-radius:8px;border:1px solid var(--ring);background:var(--surface);color:var(--ink)}
@@ -845,7 +846,7 @@
   .pand-ld .ld-dat button{background:var(--surface);color:var(--ink);border:1px solid var(--ring);font-weight:500;padding:4px 8px}
   .pand-ld .ld-knoppen{display:flex;gap:8px;flex-wrap:wrap}
   .pand-ld .ld-knoppen .ld-wis{background:transparent;color:var(--ink-2);border:1px solid var(--ring)}
-  @media (max-width:800px){ .ld-tel{grid-template-columns:repeat(2,minmax(0,1fr))} .pand-ld .ld-velden{grid-template-columns:minmax(0,1fr)} }
+  @media (max-width:800px){ .pand-ld .ld-velden{grid-template-columns:minmax(0,1fr)} }
   .slot-blok{position:relative;margin-top:14px;border-radius:14px;overflow:hidden;border:1px solid var(--ring);
     background:var(--surface)}
   .slot-schim{padding:14px;filter:blur(2px);opacity:.6;pointer-events:none;user-select:none}
@@ -1899,7 +1900,7 @@ const LD = (() => {
     function vul() {
       const v = (leads || {})[id] || {};
       aan.value = v.aangeschreven || ""; bel.value = v.gebeld || ""; uk.value = v.uitkomst || "open";
-      opb.value = v.opbrengst_cent != null ? (v.opbrengst_cent / 100).toLocaleString("nl-NL", {maximumFractionDigits: 2}) : "";
+      opb.value = v.opbrengst_cent != null ? (v.opbrengst_cent / 100).toLocaleString("nl-NL", {minimumFractionDigits: v.opbrengst_cent % 100 ? 2 : 0, maximumFractionDigits: 2}) : "";
       not.value = v.notitie || ""; zichtbaar();
       status.textContent = fout ? fout : v.bijgewerkt ? zet(T.bijgewerkt, {datum: datumNL(v.bijgewerkt)}) : "";
     }
