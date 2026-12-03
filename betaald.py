@@ -204,12 +204,14 @@ class Bron:
     zoek: Callable[[dict, str], object]
 
 
-# KVK is gekoppeld sinds VA-56 (Ayman 11-19: account en Railway-variabelen staan). Kadaster volgt met
-# VA-59; tot dan is die opzoeking "nog niet gekoppeld".
+# KVK is gekoppeld sinds VA-56 (Ayman 11-19: account en Railway-variabelen staan), Kadaster Koopsom sinds
+# VA-59 (Ayman 12-03: "bouw dan de kadaster koopsom"; de sleutel staat sinds 11-13 in Railway).
+from bronnen import koopsom as _koopsom  # noqa: E402
 from bronnen import kvk as _kvk  # noqa: E402
 
 GEKOPPELD: dict[str, Bron] = {
     "kvk": Bron(aantal=_kvk.aantal_bevragingen, zoek=_kvk.zoek_voor_bewaker),
+    "kadaster_koopsom": Bron(aantal=_koopsom.aantal_bevragingen, zoek=_koopsom.zoek_voor_bewaker),
 }
 
 
@@ -312,6 +314,19 @@ class Grootboek:
                                 f"grootboek niet te schrijven ({type(fout).__name__})") from None
             self._bezig.add((bron, pand_id))
             return post_id, week, self.plafond - uitgegeven - cent
+
+    def noteer(self, week: str, post_id: str, **velden) -> str:
+        """Zet extra velden op een post (bijv. geleverd: true/false van Kadaster). '' of een logregel."""
+        with self._slot:
+            try:
+                data = self._lees()
+                for p in data["weken"].get(week, []):
+                    if p.get("id") == post_id:
+                        p.update(velden)
+                self._schrijf(data)
+            except Exception as fout:  # noqa: BLE001 - de kosten staan er al; alleen de notitie ontbreekt
+                return f"post {post_id} niet aangevuld ({type(fout).__name__})"
+        return ""
 
     def klaar(self, bron: str, pand_id: str) -> None:
         with self._slot:
@@ -451,8 +466,14 @@ class Bewaker:
                          "resterend_cent": resterend, "week": week}
         finally:
             self.grootboek.klaar(bron, pand_id)
-        if not any(isinstance(a, dict) and a.get("fout") for a in
-                   (resultaat.get("adressen", []) if isinstance(resultaat, dict) else [])):
+        if isinstance(resultaat, dict) and isinstance(resultaat.get("geleverd"), bool):
+            # VA-59: of de bron het product als geleverd meldde, zodat de week te vergelijken is met de factuur
+            regel = self.grootboek.noteer(week, post_id, geleverd=resultaat["geleverd"])
+            if regel:
+                self._log(f"BETAALD: {bron} {pand_id}: {regel}")
+        mislukt = isinstance(resultaat, dict) and bool(resultaat.get("fout"))  # Kadaster: één uitkomst per pand
+        if not mislukt and not any(isinstance(a, dict) and a.get("fout") for a in
+                                   (resultaat.get("adressen", []) if isinstance(resultaat, dict) else [])):
             self._onthouden[(bron, pand_id)] = (week, resultaat)
         return 200, {"bron": bron, "bag_pand_id": pand_id, "resultaat": resultaat,
                      "kosten_cent": kosten, "resterend_cent": resterend, "week": week}

@@ -26,6 +26,7 @@ import cbs_gemeenten
 import kaart_nl
 import nederland
 import snapshots
+from bronnen import koopsom as koopsom_bron
 from bronnen import kvk as kvk_bron
 from gebieden import resolve, slug
 from selectie import load_config, naar_100
@@ -750,6 +751,7 @@ def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list]
             "ob": ob,
             "detail": pand_kort(p, waarden),  # VA-61/62: alle velden, luchtfoto en kaartlinks
             "kvk": kvk_bron.aantal_bevragingen(p),  # VA-56: zoveel KVK-calls kost de knop; de server telt hetzelfde
+            "kad": koopsom_bron.aantal_bevragingen(p),  # VA-83: 1 met een hoofdadres met postcode, anders 0
         }
         if landelijk:
             lead["g"] = gemeente_naam(p.get("gemeente"))  # waarop het gemeentefilter kiest
@@ -2423,6 +2425,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
   .pand-kvk ul{margin:0;padding-left:18px}
   .pand-kvk .kvk-fout{color:var(--crit)}
   .pand-kvk .kvk-stand{margin-top:8px !important;font-size:12.5px;color:var(--ink-2)}
+  .pand-kvk .kad-datum{margin:8px 0 2px !important;font-size:15px;font-weight:600}
   .pand-velden{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:0;margin:0}
   .pand-velden dt,.pand-velden dd{padding:8px 0;border-bottom:1px solid var(--grid);font-size:13.5px;margin:0}
   .pand-velden dt{color:var(--ink-2);padding-right:12px}
@@ -3308,6 +3311,55 @@ function kvkSectie(d) {
   });
   return sec;
 }
+/* Kadaster Koopsom per pand (VA-83): dezelfde weg als KVK, één klik = één POST /api/opzoeken voor het hoofdadres.
+   De server (betaald.py) beslist over kosten en weeklimiet; de pagina toont alleen de uitkomst. Geen koopsom. */
+const KAD = PAYLOAD.kadaster || {}, KAD_T = KAD.tekst || {}, KAD_UIT = new Map();
+const MAANDEN = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
+const datumNL = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${+m[3]} ${MAANDEN[+m[2] - 1]} ${m[1]}` : ""; };
+const zet = (t, w) => (t || "").replace(/\{(\w+)\}/g, (_, k) => w[k] == null ? "" : w[k]);
+function kadUitkomst(uit, j, ok) {
+  uit.textContent = "";
+  if (!ok) { uit.appendChild(maak("p", "kvk-fout", (j && j.fout) || KAD_T.geenServer)); return; }
+  const r = j.resultaat || {}, st = r.status;
+  if (st === "gevonden") {
+    const [laatst, ...eerder] = r.verkopen || [];
+    uit.appendChild(maak("p", "kad-datum", zet(KAD_T.gevonden, {datum: datumNL(laatst.datum)})));
+    uit.appendChild(maak("p", null, zet(KAD_T.hoofdadres, {adres: laatst.adres || r.adres})));
+    if (eerder.length) uit.appendChild(maak("p", null, KAD_T.eerder + " " + eerder.map(v => datumNL(v.datum)).join(", ") + "."));
+  } else if (st === "geen") {
+    uit.appendChild(maak("p", "kvk-adres", zet(KAD_T.geen, {adres: r.adres})));
+  } else {
+    uit.appendChild(maak("p", "kvk-fout", KAD_T[st] || KAD_T.fout));
+  }
+  if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(KAD_T.opgehaald, {datum: datumNL(r.opgehaald)})));
+}
+function kadasterSectie(d) {
+  const sec = maak("section", "pand-kvk pand-kadaster"); sec.setAttribute("aria-label", KAD_T.kop || "Kadaster");
+  sec.append(maak("h3", null, KAD_T.kop), maak("p", null, KAD_T.uitleg));
+  const uit = maak("div", "kvk-uit"); uit.setAttribute("aria-live", "polite");
+  const prijs = KAD.prijs;
+  if (!d.kad || !prijs) { uit.appendChild(maak("p", null, KAD_T.geenAdres)); sec.appendChild(uit); return sec; }
+  const kost = euro(prijs);
+  const knop = maak("button", null, `${KAD_T.knop} · ${kost}`); knop.type = "button";
+  knop.setAttribute("aria-label", `${KAD_T.knop}: hoofdadres, kost ${kost}`);
+  sec.append(knop, uit);
+  const eerder = KAD_UIT.get(d.id); if (eerder) kadUitkomst(uit, eerder, true);
+  knop.addEventListener("click", () => {
+    if (knop.disabled) return;
+    knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, KAD_T.bezig));
+    const af = (j, ok) => {
+      const goed = ok && j && j.resultaat && !j.resultaat.fout;
+      if (goed) KAD_UIT.set(d.id, j);
+      if (sec.isConnected) kadUitkomst(uit, j, ok); knop.disabled = false;
+    };
+    if (typeof fetch !== "function") return af(null, false);
+    fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_koopsom", bag_pand_id: d.id})})
+      .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
+      .catch(() => af(null, false));
+  });
+  return sec;
+}
 const VELDEN = PAYLOAD.velden || [], WAARDEN = PAYLOAD.waarden || [], PLEK = PAYLOAD.plek || {};
 const locatie = p => { if (!p) return null; const zet = s => s.replace("{b}", p.b).replace("{ll}", p.ll);
   return {foto: zet(PLEK.foto), maps: zet(PLEK.maps), streetview: zet(PLEK.streetview)}; };
@@ -3339,6 +3391,7 @@ function openPand(d, opener) {
   link(BAG + d.id, PAND_TEKST.bag);
   romp.appendChild(links);
   romp.appendChild(kvkSectie(d));   // VA-56: de KVK-knop, met de prijs vóór de klik
+  romp.appendChild(kadasterSectie(d));   // VA-83: de Kadaster-knop, € 0,45 vóór de klik
   const dl = maak("dl", "pand-velden");
   det.w.forEach((nr, i) => {
     const v = WAARDEN[nr];
@@ -6087,6 +6140,40 @@ KVK_TEKST = {
 }
 
 
+# VA-83: de Kadaster-knop. Concept van Rex, naar VA-56; Lumi mag herschrijven. Ayman 11-19 (bij KVK): geen
+# kosten- of budgetregel na een opzoeking; alleen de fout van betaald.py als de €2 op is.
+KADASTER_TEKST = {
+    "kop": "Kadaster: wanneer is het hoofdadres voor het laatst verkocht",
+    "uitleg": "Een klik vraagt Kadaster de laatste verkoopdatum van het hoofdadres van dit pand.",
+    "knop": "Zoek op bij Kadaster",
+    "bezig": "Kadaster wordt opgevraagd…",
+    "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
+    "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
+                  "die deze week al gelukt is, kost dan niets.",
+    "gevonden": "Laatst verkocht op {datum}",
+    "hoofdadres": "Dit is de laatste verkoop van het hoofdadres ({adres}), niet per se van het hele pand.",
+    "eerder": "Eerdere verkopen:",
+    "geen": "Kadaster heeft geen verkoop bekend van het hoofdadres ({adres}).",
+    "sleutel_geweigerd": "Kadaster weigerde onze sleutel. Er is niets opgezocht; de sleutel in Railway moet "
+                         "worden gecontroleerd.",
+    "limiet_kadaster": "Het tegoed bij Kadaster zelf is op. Er kan weer worden opgezocht als het in Mijn "
+                       "Kadaster is aangevuld.",
+    "fout": "Kadaster gaf geen bruikbaar antwoord. Probeer het later opnieuw.",
+    "opgehaald": "Opgehaald op {datum}.",
+}
+
+
+def kadaster_blok() -> dict:
+    """Prijs per pand en de teksten voor de Kadaster-knop. Geen geldige prijs: geen knop (prijs null)."""
+    try:
+        cent = load_config()["betaalde_bronnen"]["kadaster_koopsom"]["prijs_cent"]
+    except Exception:  # noqa: BLE001 - zonder prijs geen knop; betaald.py weigert dan ook
+        cent = None
+    if isinstance(cent, bool) or not isinstance(cent, int) or cent < 1:
+        cent = None
+    return {"prijs": cent, "tekst": KADASTER_TEKST}
+
+
 def kvk_blok() -> dict:
     """Prijs per bevraging en de teksten voor de KVK-knop. Geen geldige prijs: geen knop (prijs null)."""
     try:
@@ -6102,7 +6189,8 @@ def render(payload: dict) -> str:
     """Vul het sjabloon. De payload als laatste, zodat zijn inhoud niet wordt vervangen."""
     payload = {**payload, "kaartfoto": payload.get("kaartfoto") or kaartfoto_tekst(),  # elke kaart (VA-71)
                "bewaar": payload.get("bewaar") or bewaar_blok([]),  # elke kaart en elk pand (VA-90)
-               "kvk": payload.get("kvk") or kvk_blok()}  # de KVK-knop per pand (VA-56)
+               "kvk": payload.get("kvk") or kvk_blok(),  # de KVK-knop per pand (VA-56)
+               "kadaster": payload.get("kadaster") or kadaster_blok()}  # de Kadaster-knop per pand (VA-83)
     tip = payload["peildatum_tip"]
     # Zonder 'pagina' (een payload van vóór VA-39, of een test) de teksten van een gebied als Delft.
     pg = payload.get("pagina") or pagina(

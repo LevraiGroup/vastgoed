@@ -151,7 +151,7 @@ drempels:
 # Voeden de 'wacht'-signalen in de leadscore. Standaard UIT: zonder sleutel blijft het
 # signaal inactief en telt de score exact zoals nu. Zet 'actief: true' zodra de sleutel
 # is ingevuld en draai dan: python verrijk.py
-# KVK-leegstand en Kadaster-koopsom zijn (nog) niet gekoppeld — zie TOEKOMSTVERBETERINGEN.md
+# KVK en Kadaster Koopsom zijn per pand op te zoeken met een knop (betaalde_bronnen hieronder); ze tellen niet mee in de score
 bronnen:
   energielabel:                 # RVO EP-online — GRATIS data, wel persoonlijke API-key
     # VA-58: python ep_online.py ophalen haalt het maandbestand met de sleutel uit de omgevingsvariabele

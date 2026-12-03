@@ -111,7 +111,8 @@ Railway-variabelen, die Ayman zet; er staat nooit een waarde in git:
 | `KVK_BASIS` | `https://api.kvk.nl/api/v2` voor echte gegevens | leeg = de gratis testomgeving van KVK (verzonnen bedrijven) |
 | `VASTGOED_WEEKLIMIET_CENT` | lager weekplafond voor alle betaalde bronnen samen, in centen; hoger dan 200 wordt genegeerd | 200 |
 | `KVK_API_KEY` | sleutel van KVK (naam staat in `config.yaml`, `betaalde_bronnen`) | geen: dan is KVK "niet ingesteld" |
-| `KADASTER_KOOPSOM_KEY` | sleutel van Kadaster Koopsom (idem) | geen: dan is Kadaster "niet ingesteld" |
+| `KADASTER_KOOPSOM_KEY` | sleutel van Kadaster Koopsom (idem); de Kadaster-knop per pand (VA-59/83), 45 cent per pand, alleen het hoofdadres, binnen de €2 per week. Gaat alleen mee in de kop `X-API-KEY`, nooit in een URL | geen: dan is Kadaster "niet ingesteld" |
+| `KADASTER_KOOPSOM_URL` | basis-URL van Kadaster Koopsom | `https://kadatawebservice.kadaster.nl/kadastercheck` (er is geen testomgeving: elke opzoeking kost geld) |
 
 Het adres dat telt, is de kop `X-Real-IP`, die Railway zet; `X-Forwarded-For` wordt genegeerd.
 Waarom: `X-Real-IP` is de enige kop die Railway documenteert voor het adres van de bezoeker
@@ -396,7 +397,7 @@ Twee stappen, beide met `ep_online.py`, en een map die een instelling is
 
 **Geparkeerd in [TOEKOMSTVERBETERINGEN.md](TOEKOMSTVERBETERINGEN.md):** leegstand via KVK
 (koppeling getest en werkend, wacht op productiesleutel) en verkoophistorie via Kadaster
-Koopsom (betaald). Het budget voor de /100-index (`schaal_max`) is nu **26**.
+Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt niet mee in de score). Het budget voor de /100-index (`schaal_max`) is nu **26**.
 
 Het **dedup-register** (briefing sectie 7 stap 4) is gebouwd: zie "Dedup-register" hierboven.
 Verder nog te bouwen: de maandelijkse mutatiedetectie. Het veld `laatst_beoordeeld` staat al
