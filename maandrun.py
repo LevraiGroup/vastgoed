@@ -11,6 +11,13 @@ Wat hij doet, met D = de datum van het nieuwste bag-light_<D>.gpkg in de bronmap
 
 - Is er nog geen landelijke snapshot van D en is D nieuwer dan de nieuwste landelijke snapshot: de
   hele keten, ingest_gpkg.py, run_proef.py --snapshot D (doelgebied Nederland) en build_dashboard.py.
+  Staat het energielabel aan (bronnen.energielabel.actief), dan komen daar tussen de ingest en
+  run_proef.py twee stappen bij (VA-74): ep_online.py ophalen (het maandbestand, met de sleutel uit
+  EP_ONLINE_API_KEY) en ep_online.py koppel --snapshot D. Zonder die koppeling stopt run_proef.py
+  (fail closed, VA-58). Zonder sleutel in de omgeving wordt 'ophalen' overgeslagen als er al een
+  maandbestand in de labelmap staat (met een LET OP in het resultaat); staat er geen, dan draait
+  'ophalen' en stopt de keten met zijn melding. Bestaat het labelbestand van de snapshot al, dan
+  wordt 'koppel' overgeslagen (het wordt nooit overschreven).
 - Is er al een snapshot van D maar nog geen output/werklijst_nederland_<JJJJ-MM>.csv van die maand
   (een eerdere nacht stopte na de ingest, of de uitvoer is niet gepubliceerd): die snapshot wordt
   gebruikt en de ingest overgeslagen. Een tweede ingest zou geen fout geven maar een tweede
@@ -48,6 +55,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+import energielabels
+import ep_online
 import gpkg_ophalen
 import nederland
 import snapshots
@@ -55,7 +64,7 @@ from selectie import load_config, nl_tal
 
 BASE = Path(__file__).parent
 SLEUTELS = ("data_map", "resultaat")  # beide verplicht in config.yaml maandrun
-STAPPEN = ("ingest_gpkg.py", "run_proef.py", "build_dashboard.py")
+OPHALEN, KOPPEL = "ep_online.py ophalen", "ep_online.py koppel"  # alleen met het energielabel aan (VA-74)
 WAARSCHUWING_BEGIN = ("LET OP", "WAARSCHUWING")
 
 # Een stap: (naam, argumenten na de Python-interpreter). De naam is het script, zo staat hij in elke melding.
@@ -117,14 +126,49 @@ def bewaakt(bron: Path, data: Path) -> set[Path]:
     return set(bron.glob("bag-light_*.gpkg")) | set(data.glob(f"{snapshots.LANDELIJK_BASIS}_*.sqlite"))
 
 
-def stappen(gpkg: Path, datum: str, base: Path, data: Path, vanaf: int = 0) -> list[Stap]:
-    """De keten, vanaf stap 'vanaf' (0 = ingest). De ingest schrijft in de datamap, waar de rest leest."""
+def stappen(gpkg: Path, datum: str, base: Path, data: Path, vanaf: int = 0, label: bool = False) -> list[Stap]:
+    """
+    De keten, vanaf stap 'vanaf' (0 = ingest). De ingest schrijft in de datamap, waar de rest leest.
+    Met 'label' (het energielabel aan) staan ophalen en koppelen van EP-online tussen ingest en run_proef.
+    """
     keten: list[Stap] = [
-        ("ingest_gpkg.py", [str(base / "ingest_gpkg.py"), "--gpkg", str(gpkg), "--data", str(data)]),
-        ("run_proef.py", [str(base / "run_proef.py"), "--snapshot", datum]),
-        ("build_dashboard.py", [str(base / "build_dashboard.py")]),
-    ]
+        ("ingest_gpkg.py", [str(base / "ingest_gpkg.py"), "--gpkg", str(gpkg), "--data", str(data)])]
+    if label:
+        keten += [(OPHALEN, [str(base / "ep_online.py"), "ophalen"]),
+                  (KOPPEL, [str(base / "ep_online.py"), "koppel", "--snapshot", datum])]
+    keten += [("run_proef.py", [str(base / "run_proef.py"), "--snapshot", datum]),
+              ("build_dashboard.py", [str(base / "build_dashboard.py")])]
     return keten[vanaf:]
+
+
+def label_aan(cfg: dict) -> bool:
+    """bronnen.energielabel.actief; een onvolledige instelling is een MaandrunFout, geen stille 'uit'."""
+    try:
+        return energielabels.instellingen(cfg)["actief"]
+    except (KeyError, TypeError, energielabels.LabelFout) as fout:
+        raise MaandrunFout(f"config.yaml bronnen.energielabel is onvolledig: {fout}") from None
+
+
+def label_overslaan(cfg: dict, data: Path, snapshot_naam: str) -> tuple[dict[str, str], list[str]]:
+    """
+    Welke EP-online-stappen niet hoeven, met de reden, en de waarschuwingen. 'ophalen' zonder sleutel in de
+    omgeving als er al een maandbestand staat; 'koppel' als het labelbestand van de snapshot al bestaat.
+    """
+    map_ = energielabels.map_voor(cfg["bronnen"]["energielabel"]["map"], data)
+    overslaan: dict[str, str] = {}
+    waarschuwingen: list[str] = []
+    if not os.environ.get(ep_online.SLEUTEL_VAR, "").strip():
+        try:
+            zip_ = ep_online.nieuwste_zip(map_)
+        except ep_online.EpFout:
+            zip_ = None  # 'ophalen' draait en stopt met zijn eigen melding over de ontbrekende sleutel
+        if zip_ is not None:
+            overslaan[OPHALEN] = f"geen {ep_online.SLEUTEL_VAR} in de omgeving"
+            waarschuwingen.append(f"LET OP: {ep_online.SLEUTEL_VAR} staat niet in de omgeving; het maandbestand "
+                                  f"van EP-online is niet opgehaald en {zip_.name} uit {map_} wordt gekoppeld.")
+    if energielabels.bestand_voor(Path(snapshot_naam), map_).is_file():
+        overslaan[KOPPEL] = f"energielabel_{snapshot_naam}.sqlite bestaat al"
+    return overslaan, waarschuwingen
 
 
 def draai_proces(argv: list[str], cwd: Path, data: Path) -> tuple[int, list[str]]:
@@ -172,12 +216,12 @@ def dekking(snap: snapshots.Snapshot) -> dict:
     return d
 
 
-def _vervolg(vorige: dict | None, datum: str) -> int | None:
-    """De stap waar de vorige maandrun voor deze datum faalde (1 of 2), of None."""
+def _vervolg(vorige: dict | None, datum: str, namen: list[str]) -> int | None:
+    """De plaats in de keten waar de vorige maandrun voor deze datum faalde (minstens 1, na de ingest), of None."""
     if not isinstance(vorige, dict) or vorige.get("gpkg_datum") != datum or vorige.get("uitkomst") != "stap_mislukt":
         return None
     stap = vorige.get("mislukte_stap")
-    return max(STAPPEN.index(stap), 1) if stap in STAPPEN else None
+    return max(namen.index(stap), 1) if stap in namen else None
 
 
 def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = draai_proces,
@@ -208,6 +252,12 @@ def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = dra
     werklijst = werklijst_pad(base, maand)
     snap_van_datum = [s for s in landelijk if s.ophaaldatum == datum]
     r.update(maand=maand, werklijst=werklijst.name)
+    try:
+        label = label_aan(cfg)
+    except MaandrunFout as fout:
+        return klaar("config", f"FOUT: {fout} Geen stap gedraaid.", 1)
+    gpkg = bron / f"bag-light_{datum}.gpkg"
+    namen = [n for n, _ in stappen(gpkg, datum, base, data, label=label)]
     if not snap_van_datum:
         if nieuwste_snap and nieuwste_snap > datum:
             return klaar("niets_te_doen", f"Niets te doen: de nieuwste snapshot ({landelijk[-1].pad.name}) is "
@@ -216,7 +266,7 @@ def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = dra
     elif not werklijst.is_file():
         vanaf = 1
     else:
-        vanaf = _vervolg(vorige, datum)
+        vanaf = _vervolg(vorige, datum, namen)
         if vanaf is None:
             return klaar("niets_te_doen", f"Niets te doen: bag-light_{datum}.gpkg heeft al een snapshot "
                          f"({snap_van_datum[-1].pad.name}) en {werklijst.name} bestaat.", 0)
@@ -225,21 +275,29 @@ def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = dra
                      "niet true); de maandrun bouwt alleen de landelijke werklijst. Geen stap gedraaid.", 1)
 
     r["ingest_overgeslagen"] = vanaf > 0
-    r["vanaf"] = STAPPEN[vanaf]
+    r["vanaf"] = namen[vanaf]
     if vanaf:
         print(f"Snapshot {snap_van_datum[-1].pad.name} bestaat al en wordt gebruikt; de ingest wordt "
-              f"overgeslagen. De maandrun begint bij {STAPPEN[vanaf]}.", flush=True)
+              f"overgeslagen. De maandrun begint bij {namen[vanaf]}.", flush=True)
         r["dekking"] = dekking(snap_van_datum[-1])
         if r["dekking"]["tekst"]:
             r["waarschuwingen"].append({"stap": "snapshot", "tekst": r["dekking"]["tekst"]})
-    gpkg = bron / f"bag-light_{datum}.gpkg"
+    overslaan: dict[str, str] = {}
+    if label:
+        snap_naam = snap_van_datum[-1].pad.name if snap_van_datum else f"{snapshots.LANDELIJK_BASIS}_{datum}.sqlite"
+        overslaan, teksten = label_overslaan(cfg, data, snap_naam)
+        r["waarschuwingen"] += [{"stap": OPHALEN, "tekst": t} for t in teksten]
+    r["overgeslagen"] = {n: reden for n, reden in overslaan.items() if n in namen[vanaf:]}
     eerder = eerdere_werklijsten(base, werklijst)
     voor = bewaakt(bron, data)
     # Een verse checkout of een nieuw volume heeft nog geen datamap; de ingest maakt hem niet zelf
     # en zou pas na het tellen van alle VBO's (minuten op het echte bestand) stoppen.
     data.mkdir(parents=True, exist_ok=True)
 
-    for naam, argv in stappen(gpkg, datum, base, data, vanaf):
+    for naam, argv in stappen(gpkg, datum, base, data, vanaf, label):
+        if naam in overslaan:
+            print(f"\nStap {naam} overgeslagen: {overslaan[naam]}.", flush=True)
+            continue
         print(f"\n=== Stap {naam} ===", flush=True)
         t0 = time.monotonic()
         code, regels = draai(argv, base, data)

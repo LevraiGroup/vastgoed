@@ -40,6 +40,19 @@ nachtcontrole:
   stop_na_mislukt: 10                                 # zoveel panden achter elkaar mislukt: de rest niet meer vragen
   timeout_s: 60                                       # seconden per verzoek, vóór de herhaling van ingest.py
 
+# === NACHTRUN (VA-74) =============================================================
+# python nacht.py draait gpkg_ophalen.py, maandrun.py en werklijst_controle.py in een EIGEN checkout
+# (nooit deze werkmap, nooit een worktree), test, en publiceert alleen een groen resultaat (push naar main).
+# Paden zijn relatief aan deze map, of absoluut. Op Railway: absolute paden op het volume (VA-77).
+nacht:
+  checkout: "../VASTGOED-nacht"                       # de eigen checkout; wordt gekloond als hij er niet is
+  data_map: "data"                                    # bron/, snapshots, labels; ook nacht.log en nacht.lock
+  remote_url: "https://github.com/LevraiGroup/vastgoed.git"   # zonder token; het token komt nooit in een URL
+  tak: "main"
+  token_variabele: "VASTGOED_GITHUB_TOKEN"            # de NAAM van de variabele met het GitHub-token (Railway); nooit het token zelf
+  git_naam: "VASTGOED nachtrun"                       # auteur van de nachtelijke commit
+  git_email: "nachtrun@vastgoed.invalid"
+
 # === DOELGEBIED — KIES HIER je stad of provincie ===================================
 # Vul 'steden' met woonplaatsnamen, OF 'provincies' met provincienamen. Bij een
 # provincie worden automatisch alle woonplaatsen opgehaald (PDOK Locatieserver).

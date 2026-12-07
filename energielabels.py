@@ -22,6 +22,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import snapshots
+
 BASE = Path(__file__).parent
 # Van best naar slechtst; de XSD van het totaalbestand (RVO, handleiding januari 2025, bijlage 1).
 LABELS = ("A+++++", "A++++", "A+++", "A++", "A+", "A", "B", "C", "D", "E", "F", "G")
@@ -42,8 +44,21 @@ def instellingen(cfg: dict) -> dict:
     for k in ("actief", "telt_mee"):
         if not isinstance(blok[k], bool):
             raise LabelFout(f"config.yaml bronnen.energielabel.{k} moet true of false zijn, niet {blok[k]!r}.")
-    pad = Path(blok["map"])
-    return {"actief": blok["actief"], "telt_mee": blok["telt_mee"], "map": pad if pad.is_absolute() else BASE / pad}
+    return {"actief": blok["actief"], "telt_mee": blok["telt_mee"], "map": map_voor(blok["map"], snapshots.datamap(BASE))}
+
+
+def map_voor(waarde, data: Path) -> Path:
+    """
+    De labelmap: een absoluut pad blijft; een relatief pad onder data/ volgt de datamap (VASTGOED_DATA,
+    VA-74), zodat een checkout met de datamap elders dezelfde labels leest als de stappen schrijven.
+    Zonder VASTGOED_DATA is de datamap <project>/data, en dus alles zoals voor VA-74.
+    """
+    pad = Path(waarde)
+    if pad.is_absolute():
+        return pad
+    if pad.parts and pad.parts[0] == "data":
+        return Path(data).joinpath(*pad.parts[1:])
+    return BASE / pad
 
 
 def bestand_voor(snapshot_pad: Path, map_: Path) -> Path:

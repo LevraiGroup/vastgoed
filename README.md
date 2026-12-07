@@ -96,12 +96,20 @@ Kijkt of het nieuwste `bag-light_<datum>.gpkg` in `geopackage.bron_map` (dezelfd
 hierboven na elkaar, met `run_proef.py --snapshot <datum>`. Alleen voor `doelgebied.nederland: true`;
 anders stopt hij zonder iets te draaien.
 
+Staat het energielabel aan (`bronnen.energielabel.actief: true`, zo staat het sinds VA-101), dan draaien
+tussen de ingest en `run_proef.py` ook `python ep_online.py ophalen` (het maandbestand van EP-online, met de
+sleutel uit `EP_ONLINE_API_KEY`, alleen op Railway) en `python ep_online.py koppel --snapshot <datum>`
+(VA-74). Zonder sleutel in de omgeving wordt `ophalen` overgeslagen als er al een maandbestand in de
+labelmap staat (er komt dan een `LET OP` in het resultaat); staat er geen, dan stopt de keten bij
+`ophalen` met de melding dat de sleutel ontbreekt. Bestaat het labelbestand van de snapshot al (een
+eerdere nacht kwam zo ver), dan wordt `koppel` overgeslagen. De labelmap `data/energielabel` volgt de
+datamap: met `VASTGOED_DATA=/data` is het `/data/energielabel`.
+
 - **Niets nieuwers** (de snapshot van die datum en de werklijst van die maand bestaan al): hij doet
   niets en stopt met exitcode 0, binnen enkele seconden.
 - **Een stap faalt:** hij noemt de stap en zijn exitcode (en de laatste `FOUT`-regel), de volgende
   stappen draaien niet, en de exitcode is 1. Bijvoorbeeld als een grote gemeente in de snapshot
-  ontbreekt, of als het energielabel aan staat (`bronnen.energielabel.actief`) en de labels voor de
-  nieuwe snapshot nog niet gekoppeld zijn (`python ep_online.py koppel`, VA-58).
+  ontbreekt, of als het maandbestand van EP-online niet op te halen of te koppelen is.
 - **Na een mislukte nacht:** bestaat de snapshot van die datum al, dan wordt die gebruikt en niet
   opnieuw gemaakt (een tweede ingest zou stil een tweede snapshot van 2,9 GB schrijven). Faalde de
   vorige keer `run_proef.py` of `build_dashboard.py`, dan gaat hij verder vanaf die stap.
@@ -113,14 +121,92 @@ anders stopt hij zonder iets te draaien.
 De datamap is een instelling (`maandrun.data_map`, of `--data`): daar schrijft de ingest de snapshot,
 en `run_proef.py` en `build_dashboard.py` krijgen hem mee als de omgevingsvariabele `VASTGOED_DATA`.
 Die variabele werkt ook los: zonder is de datamap `data/` in deze map. Let op: `output/`, `design/`
-en `register/` blijven in de projectmap, en de paden onder `geopackage`, `nachtcontrole` en
-`bronnen.energielabel.map` zijn eigen instellingen.
+en `register/` blijven in de projectmap, en de paden onder `geopackage` en `nachtcontrole` zijn eigen
+instellingen. `bronnen.energielabel.map` volgt de datamap als hij met `data/` begint (VA-74).
 
 De uitkomst, met elke stap, zijn exitcode en tijd, de dekking en de waarschuwingen, staat in
 `data/maandrun.json` (`maandrun.resultaat`), voor de nachtelijke run (VA-74) en het dashboard
 (VA-76). Na een geslaagde maandrun veranderen in git: de nieuwe
 `output/werklijst_nederland_<JJJJ-MM>.csv`, `output/proefresultaat_20_nederland.csv`,
 `design/index.html`, `design/brein.html` en `register/geleverde_panden.csv`.
+
+### De nachtrun (VA-74)
+
+Eén opdracht voor elke nacht: de GeoPackage-controle (`gpkg_ophalen.py`, VA-72), de maandrun
+(`maandrun.py`, VA-73, doet alleen iets bij een nieuwere GeoPackage) en de controle van de werklijst
+(`werklijst_controle.py`, VA-75), en daarna publiceren. Hij is nog niet ingepland; dat is VA-77 (Railway).
+
+**Met de hand draaien:**
+
+```bash
+python nacht.py                                      # instellingen uit config.yaml (nacht)
+python nacht.py --checkout <map> --data <datamap> --remote <git-url>
+```
+
+- `nacht.checkout` (standaard `../VASTGOED-nacht`, naast deze map) is een **eigen checkout**. De nachtrun
+  werkt nooit in deze werkmap en nooit in een worktree; bestaat de map niet, dan kloont hij hem. Elke
+  nacht begint met die checkout precies op `origin/main` te zetten (fetch, `reset --hard`, `clean`), zodat
+  niets van een mislukte nacht ooit wordt gepubliceerd.
+- `nacht.data_map` (standaard `data` in deze map) is de datamap: daar staan `bron/` met de GeoPackages,
+  de snapshots, de energielabels, de resultaten van de drie stappen, en het slot `nacht.lock` en het
+  logboek `nacht.log`. Elke stap krijgt hem als `VASTGOED_DATA`.
+- Draait er al een nachtrun, dan stopt een tweede start meteen met *"Er draait al een nachtrun"* en
+  exitcode 2, en raakt niets aan. Het slot is een slot van het besturingssysteem: na een crash is het
+  vanzelf vrij.
+- Hij publiceert alleen als elke stap slaagde **en** `py_compile` en `python -m unittest discover tests`
+  in de checkout groen zijn. Dan staged hij alleen deze bestanden, bij naam: de nieuwe
+  `output/werklijst_nederland_<JJJJ-MM>.csv`, `output/proefresultaat_20_nederland.csv`,
+  `output/controle/wijzigingen_nederland_<JJJJ-MM>.csv`, `output/nachtstatus.json`, `design/index.html`,
+  `design/brein.html` en `register/geleverde_panden.csv` (het dedup-register, VA-6). Nooit `data/` en
+  nooit `mastervoorraad_nederland.csv`. Eén commit, *"Nachtrun <datum>: controle GeoPackage en
+  werklijst"*, en een push naar `origin main`, nooit geforceerd. Elke push deployt.
+- Weigert GitHub de push omdat `main` intussen verschoven is, dan begint de nacht één keer opnieuw vanaf
+  de nieuwe `origin/main` (alles opnieuw bouwen en testen). Weigert hij weer, dan is er die nacht niets
+  gepubliceerd.
+- De tests in de checkout draaien zonder `data/` (de Delft-regressie wordt daar overgeslagen) en duren
+  enkele minuten.
+
+**Inloggen bij GitHub.** Op de laptop: de gewone git-inlog. Op Railway: een GitHub-token in de variabele
+die `nacht.token_variabele` noemt (`VASTGOED_GITHUB_TOKEN`), die Ayman maakt. Het token gaat alleen via de
+omgeving van het git-proces mee (een `http.extraheader` via `GIT_CONFIG_COUNT`, git 2.31 of nieuwer); het
+komt nooit in een bestand, de git-config op schijf, het logboek, de uitvoer of een URL, en de stappen
+krijgen het niet.
+
+**Het statusbestand** `output/nachtstatus.json` (gecommit; het dashboard leest het in VA-76): wanneer de
+GeoPackage-controle en de controle van de werklijst het laatst slaagden en wat ze vonden, de uitkomst
+van de maandrun, de dekking (VA-14) van de laatst gebouwde maand, en de waarschuwingen van de nacht.
+
+**Het logboek lezen.** `nacht.log` in de datamap, één regel per gebeurtenis, met datum en tijd (Nederlandse
+tijd) vooraan:
+
+```text
+2026-12-08 03:41:12 OK gepubliceerd 1a2b3c4: GeoPackage geen_nieuwere, maandrun niets_te_doen, werklijst 500 van 500 panden gecontroleerd; 1534 s.
+2026-12-09 03:02:40 FOUT stap gpkg_ophalen.py: exitcode 1: FOUT: De Atom-feed ... is niet bereikbaar ... Niets gepubliceerd.
+2026-12-10 03:39:55 LET OP gpkg_ophalen.py: bag-light.gpkg.2026-12-01.deel in ... is compleet binnen, maar ...
+```
+
+- `OK` — gepubliceerd; de korte SHA is de commit op `main`.
+- `FOUT stap <stap>: <reden>` — die nacht is niets gepubliceerd en de pagina is gebleven zoals hij was. De
+  stap is `checkout`, `gpkg_ophalen.py`, `maandrun.py`, `werklijst_controle.py`, `py_compile`, `tests`,
+  `commit` of `push`. De volledige uitvoer staat in de log van de dienst (of op het scherm); de uitkomst
+  van elke stap ook in zijn eigen JSON in de datamap (`bron/controle_geopackage.json`, `maandrun.json`,
+  `controle_werklijst.json`).
+- `LET OP` — de nacht is wel gepubliceerd, maar er is iets om naar te kijken (een dekkingstekort, een
+  overgeslagen stap, een push die één keer opnieuw moest).
+
+**Een vastgelopen `.deel` (LET OP `gpkg_ophalen.py`).** Een GeoPackage die volledig binnenkwam, maar
+waarvan de eigen `last_change` niet nieuwer is dan het nieuwste bestand op schijf, blijft als
+`bag-light.gpkg.<datum>.deel` in `bron/` staan en wordt niet opnieuw gedownload. Dan slaat de nachtrun de
+maandrun over, controleert de werklijst wel en publiceert die; het statusbestand en het logboek noemen
+het `.deel`. Wat te doen: kijk in `bron/controle_geopackage.json` wat de feed meldt (`feed_datum`) en wat
+het bestand zelf zegt. Meestal heeft PDOK de feed bijgewerkt vóór het bestand; zodra de feed een nieuwe
+datum noemt, komt er een nieuw `.deel` onder een andere naam en lost het zich op. Wil je het eerder
+opnieuw proberen, hernoem het `.deel` dan met de hand (bijvoorbeeld naar `.deel.afgekeurd`). De nachtrun
+verwijdert het nooit; opruimen is Ayman's keuze (Q14).
+
+Wat een nachtelijke commit aan de repository toevoegt: het statusbestand en, als er iets veranderde,
+het wijzigingenbestand van de maand; samen enkele KB. In een maand met een nieuwe GeoPackage komen de
+nieuwe werklijst, `proefresultaat_20_nederland.csv`, `design/index.html` en het register erbij.
 
 Voor één stad, zoals Delft (de regressiebasis): zet `doelgebied.nederland: false` met
 `steden: ["Delft"]`, en haal de VBO's op met `python ingest.py` (PDOK WFS) in plaats van

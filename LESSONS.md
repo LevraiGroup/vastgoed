@@ -199,3 +199,4 @@ struck through with the reason, never deleted.
   linked labels to it: `run_proef.py` stops fail-closed, so the monthly chain (`maandrun.py`) stops at step 2 every
   month until that step is in the chain. And a second ingest of the same GeoPackage does not fail, it quietly writes
   `bag_nl_<datum>_2.sqlite` (2,9 GB); a rerun checks for a snapshot of that date first. *(2026-12-07, Rex, VA-73)*
+- **A nightly job that pushes gets its GitHub token through the git process's environment only (`GIT_CONFIG_COUNT` + `http.<host>/.extraheader`), never a URL, a credential file or `git config`; and its steps never see the token. A lock is an OS file lock (`msvcrt`/`fcntl`), so a crashed night never blocks the next. `register/geleverde_panden.csv` and `design/brein.html` also change in a monthly run, which VA-74's criterion 5 list did not name; a publisher that stages by name must carry them. *(2026-12-07, Rex, VA-74)*

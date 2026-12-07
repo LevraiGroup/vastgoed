@@ -34,6 +34,7 @@ import cbs_gemeenten  # noqa: E402
 import maandrun  # noqa: E402
 import snapshots  # noqa: E402
 from selectie import load_config  # noqa: E402
+from test_ep_online import ZIPNAAM, csv_tekst, maak_zip  # noqa: E402
 from test_ingest_gpkg import geom, maak_gpkg  # noqa: E402
 
 DATUM = "2026-12-01"
@@ -92,7 +93,8 @@ class Keten(unittest.TestCase):
 
     def draai(self):
         omgeving = {k: v for k, v in os.environ.items()
-                    if k not in ("VASTGOED_REGISTER", snapshots.VAR_TMP, snapshots.VAR_DATA)}  # nooit het echte
+                    if k not in ("VASTGOED_REGISTER", snapshots.VAR_TMP, snapshots.VAR_DATA,
+                                 "EP_ONLINE_API_KEY")}  # nooit het echte, nooit het netwerk
         omgeving["PYTHONIOENCODING"] = "utf-8"
         begin = time.monotonic()
         p = subprocess.run([sys.executable, str(self.project / "maandrun.py"), "--bron", str(self.bron),
@@ -178,18 +180,38 @@ class Keten(unittest.TestCase):
         self.assertEqual([s["stap"] for s in r["stappen"]], ["run_proef.py"])
         self.assertEqual(sorted(p.name for p in self.data.glob("bag_nl_*")), ["bag_nl_2026-12-01.sqlite"])
 
-    def test_energielabel_aan_zonder_labelbestand_stopt_bij_run_proef(self):
-        # De config zoals hij in git staat (label aan sinds VA-101): zonder ep_online.py koppel voor de nieuwe
-        # snapshot stopt run_proef.py (fail closed, VA-58), en het dashboard wordt niet gebouwd.
+    def test_energielabel_aan_zonder_sleutel_en_zonder_maandbestand_stopt_bij_ophalen(self):
+        # De config zoals hij in git staat (label aan sinds VA-101). Sinds VA-74 haalt de keten het maandbestand
+        # op en koppelt het; zonder EP_ONLINE_API_KEY en zonder maandbestand stopt hij bij het ophalen, met de
+        # melding van ep_online.py, en draait run_proef.py niet (geen netwerk: zonder sleutel geen verzoek).
         self.assertTrue(load_config()["bronnen"]["energielabel"]["actief"], "deze test gaat over de config in git")
         self.gpkg(GROOT + ["1234"])
         pagina = sha(self.project / "design" / "index.html")
         code, uitvoer, r = self.draai()
         self.assertEqual(code, 1, uitvoer)
         self.assertEqual([(s["stap"], s["exitcode"]) for s in r["stappen"]],
-                         [("ingest_gpkg.py", 0), ("run_proef.py", 1)])
-        self.assertIn("energielabel_bag_nl_2026-12-01.sqlite.sqlite ontbreekt", r["reden"])
+                         [("ingest_gpkg.py", 0), (maandrun.OPHALEN, 1)])
+        self.assertIn("EP_ONLINE_API_KEY ontbreekt", r["reden"])
         self.assertEqual(sha(self.project / "design" / "index.html"), pagina)
+
+    def test_energielabel_aan_met_maandbestand_koppelt_en_bouwt_de_maand(self):
+        # Zonder sleutel, met een maandbestand in de labelmap van de datamap: ophalen wordt overgeslagen (LET OP),
+        # koppel schrijft de labels van de nieuwe snapshot, en run_proef.py en het dashboard draaien.
+        labelmap = self.data / "energielabel"
+        labelmap.mkdir(parents=True)
+        maak_zip(labelmap / ZIPNAAM, csv_tekst())
+        self.gpkg(GROOT + ["1234"])
+        code, uitvoer, r = self.draai()
+        self.assertEqual(code, 0, uitvoer)
+        self.assertEqual(r["uitkomst"], "gebouwd")
+        self.assertEqual([(s["stap"], s["exitcode"]) for s in r["stappen"]],
+                         [("ingest_gpkg.py", 0), (maandrun.KOPPEL, 0), ("run_proef.py", 0),
+                          ("build_dashboard.py", 0)])
+        self.assertIn(maandrun.OPHALEN, r["overgeslagen"])
+        self.assertTrue(any(w["stap"] == maandrun.OPHALEN and ZIPNAAM in w["tekst"] for w in r["waarschuwingen"]))
+        self.assertTrue((labelmap / "energielabel_bag_nl_2026-12-01.sqlite.sqlite").is_file())
+        self.assertFalse((self.project / "data").exists(), "de labels horen in de datamap, niet in het project")
+        self.assertTrue((self.project / "output" / "werklijst_nederland_2026-12.csv").is_file())
 
     def test_dashboard_faalt_en_de_volgende_nacht_alleen_het_dashboard(self):
         self.label_uit()
@@ -217,8 +239,8 @@ class Keten(unittest.TestCase):
         self.assertEqual((code, r["uitkomst"], r["stappen"]), (0, "niets_te_doen", []))
 
 
-class Beslissingen(unittest.TestCase):
-    """maandrun() met een nep-draaier: welke stappen, in welke volgorde, en wat in het resultaat komt."""
+class BeslissingenBasis(unittest.TestCase):
+    """De opbouw voor maandrun() met een nep-draaier; de tests staan in de klassen hieronder."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -230,6 +252,7 @@ class Beslissingen(unittest.TestCase):
         self.data = self.base / "data"
         self.cfg = copy.deepcopy(load_config())
         self.cfg["doelgebied"]["nederland"] = True
+        self.cfg["bronnen"]["energielabel"]["actief"] = False  # de EP-online-stappen: zie Energielabel hieronder
         self.gedraaid: list[str] = []
         self.datamappen: list[Path] = []
         self.codes: dict[str, int] = {}
@@ -263,6 +286,10 @@ class Beslissingen(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):  # de voortgangsregels horen niet in de testuitvoer
             return maandrun.maandrun(self.bron, self.data, self.base, self.cfg, draai=draai or self.nep,
                                      vorige=vorige)
+
+
+class Beslissingen(BeslissingenBasis):
+    """maandrun() met een nep-draaier: welke stappen, in welke volgorde, en wat in het resultaat komt."""
 
     def test_hele_keten_in_volgorde(self):
         self.gpkg()
@@ -437,6 +464,97 @@ class Beslissingen(unittest.TestCase):
         bron = (PROJECT / "maandrun.py").read_text(encoding="utf-8")
         for verboden in ("unlink", "os.remove", "rmtree", "rmdir", "os.replace", "rename"):
             self.assertNotIn(verboden, bron)
+
+
+class Energielabel(BeslissingenBasis):
+    """VA-74: met het energielabel aan staan ophalen en koppelen van EP-online tussen ingest en run_proef."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["bronnen"]["energielabel"]["actief"] = True
+        self.cfg["bronnen"]["energielabel"]["map"] = "data/energielabel"
+        self.labelmap = self.data / "energielabel"
+        omgeving = mock.patch.dict(os.environ, {"EP_ONLINE_API_KEY": ""})
+        omgeving.start()
+        self.addCleanup(omgeving.stop)
+        self.argv: dict[str, list[str]] = {}
+
+    def nep(self, argv, cwd, data):
+        naam = Path(argv[0]).name
+        if naam == "ep_online.py":
+            naam = f"ep_online.py {argv[1]}"
+            self.argv[naam] = argv[1:]
+            self.gedraaid.append(naam)
+            return self.codes.get(naam, 0), [f"{naam} klaar"]
+        return super().nep(argv, cwd, data)
+
+    def zip(self):
+        self.labelmap.mkdir(parents=True, exist_ok=True)
+        (self.labelmap / ZIPNAAM).write_bytes(b"")  # alleen de naam telt voor de keuze
+
+    def test_met_sleutel_de_hele_keten_met_ophalen_en_koppelen(self):
+        self.gpkg()
+        with mock.patch.dict(os.environ, {"EP_ONLINE_API_KEY": "NEPSLEUTEL-va74"}):
+            r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"]), (0, "gebouwd"), r["melding"])
+        self.assertEqual(self.gedraaid, ["ingest_gpkg.py", maandrun.OPHALEN, maandrun.KOPPEL, "run_proef.py",
+                                         "build_dashboard.py"])
+        self.assertEqual(self.argv[maandrun.KOPPEL], ["koppel", "--snapshot", DATUM])
+        self.assertEqual((r["overgeslagen"], r["waarschuwingen"]), ({}, []))
+        self.assertNotIn("NEPSLEUTEL", json.dumps(r))
+
+    def test_zonder_sleutel_met_maandbestand_ophalen_overgeslagen_met_let_op(self):
+        self.gpkg()
+        self.zip()
+        r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"]), (0, "gebouwd"), r["melding"])
+        self.assertEqual(self.gedraaid, ["ingest_gpkg.py", maandrun.KOPPEL, "run_proef.py", "build_dashboard.py"])
+        self.assertEqual(list(r["overgeslagen"]), [maandrun.OPHALEN])
+        self.assertTrue(any(w["tekst"].startswith("LET OP: EP_ONLINE_API_KEY") for w in r["waarschuwingen"]))
+
+    def test_zonder_sleutel_en_zonder_maandbestand_draait_ophalen_en_stopt(self):
+        self.gpkg()
+        self.codes[maandrun.OPHALEN] = 1
+        r, code = self.draai()
+        self.assertEqual((code, r["mislukte_stap"]), (1, maandrun.OPHALEN))
+        self.assertEqual(self.gedraaid, ["ingest_gpkg.py", maandrun.OPHALEN])
+
+    def test_koppel_faalt_dan_geen_run_proef(self):
+        self.gpkg()
+        self.zip()
+        self.codes[maandrun.KOPPEL] = 1
+        r, code = self.draai()
+        self.assertEqual((code, r["mislukte_stap"]), (1, maandrun.KOPPEL))
+        self.assertEqual(self.gedraaid, ["ingest_gpkg.py", maandrun.KOPPEL])
+
+    def test_bestaand_labelbestand_koppel_overgeslagen_en_de_ingest_niet_opnieuw(self):
+        # Een eerdere nacht stopte na het koppelen: snapshot en labels staan er, de werklijst nog niet.
+        self.gpkg()
+        self.snapshot()
+        self.zip()
+        (self.labelmap / f"energielabel_{snapshots.LANDELIJK_BASIS}_{DATUM}.sqlite.sqlite").write_bytes(b"")
+        r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"]), (0, "gebouwd"), r["melding"])
+        self.assertEqual(self.gedraaid, ["run_proef.py", "build_dashboard.py"])
+        self.assertEqual(sorted(r["overgeslagen"]), [maandrun.KOPPEL, maandrun.OPHALEN])
+
+    def test_vorige_run_faalde_bij_het_dashboard_dan_alleen_het_dashboard(self):
+        self.gpkg()
+        self.snapshot()
+        self.werklijst()
+        vorige = {"gpkg_datum": DATUM, "uitkomst": "stap_mislukt", "mislukte_stap": "build_dashboard.py"}
+        r, code = self.draai(vorige)
+        self.assertEqual((code, self.gedraaid, r["vanaf"]), (0, ["build_dashboard.py"], "build_dashboard.py"))
+
+    def test_labelmap_volgt_de_datamap(self):
+        import energielabels
+        self.assertEqual(energielabels.map_voor("data/energielabel", Path("/volume/data")),
+                         Path("/volume/data/energielabel"))
+        absoluut = (self.base / "volume" / "energielabel").resolve()
+        self.assertEqual(energielabels.map_voor(str(absoluut), Path("/elders")), absoluut)
+        self.assertEqual(energielabels.map_voor("labels", Path("/elders")), PROJECT / "labels")
+        with mock.patch.dict(os.environ, {snapshots.VAR_DATA: ""}):
+            self.assertEqual(energielabels.instellingen(load_config())["map"], PROJECT / "data" / "energielabel")
 
 
 class Datamap(unittest.TestCase):
