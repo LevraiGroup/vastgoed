@@ -195,3 +195,7 @@ struck through with the reason, never deleted.
   caught it on the first real file; build a reader against the file, not the documentation. And a key that
   lives only in Railway reaches a laptop command through `railway run -- <cmd>`, without ever being written
   down. Linking 6,6 million panden took 73 minutes. *(2026-11-19, VA-58/VA-101)*
+- **Since VA-101 turned the energielabel on, a new snapshot cannot reach a werklijst until `ep_online.py koppel` has
+  linked labels to it: `run_proef.py` stops fail-closed, so the monthly chain (`maandrun.py`) stops at step 2 every
+  month until that step is in the chain. And a second ingest of the same GeoPackage does not fail, it quietly writes
+  `bag_nl_<datum>_2.sqlite` (2,9 GB); a rerun checks for a snapshot of that date first. *(2026-12-07, Rex, VA-73)*

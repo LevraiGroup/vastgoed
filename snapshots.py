@@ -58,6 +58,15 @@ DATUM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DEEL = ".deel"              # achtervoegsel van een snapshot die nog niet compleet is
 LANDELIJK_BASIS = "bag_nl"
 NEDERLAND = "Nederland"     # een landelijke snapshot met deze naam leest het hele land
+# VA-73: de datamap (snapshots, panden_*.json) mag buiten het project staan, bijvoorbeeld op een volume.
+# maandrun.py zet hem voor elke stap; zonder deze variabele is het <project>/data, zoals altijd.
+VAR_DATA = "VASTGOED_DATA"
+
+
+def datamap(base: Path) -> Path:
+    """De datamap: VASTGOED_DATA als die is gezet, anders <project>/data."""
+    return Path(os.environ.get(VAR_DATA) or base / "data")
+
 
 # Veld in de pijplijn -> kolom in de tabel vbo. Staat ook in de meta-tabel van elke
 # snapshot, zodat een andere indeling (VA-33, VA-34) hier geen codewijziging vraagt.

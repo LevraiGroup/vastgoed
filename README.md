@@ -84,6 +84,44 @@ python run_proef.py         # selectie voor Nederland -> output/werklijst_nederl
 python build_dashboard.py   # bouwt het dashboard voor het gekozen gebied
 ```
 
+### De maandrun in één opdracht (VA-73)
+
+```bash
+python maandrun.py                                   # instellingen uit config.yaml (maandrun, geopackage.bron_map)
+python maandrun.py --bron <map> --data <map> --resultaat <pad>
+```
+
+Kijkt of het nieuwste `bag-light_<datum>.gpkg` in `geopackage.bron_map` (dezelfde map als
+`gpkg_ophalen.py`) nieuwer is dan de nieuwste landelijke snapshot, en draait dan de drie stappen
+hierboven na elkaar, met `run_proef.py --snapshot <datum>`. Alleen voor `doelgebied.nederland: true`;
+anders stopt hij zonder iets te draaien.
+
+- **Niets nieuwers** (de snapshot van die datum en de werklijst van die maand bestaan al): hij doet
+  niets en stopt met exitcode 0, binnen enkele seconden.
+- **Een stap faalt:** hij noemt de stap en zijn exitcode (en de laatste `FOUT`-regel), de volgende
+  stappen draaien niet, en de exitcode is 1. Bijvoorbeeld als een grote gemeente in de snapshot
+  ontbreekt, of als het energielabel aan staat (`bronnen.energielabel.actief`) en de labels voor de
+  nieuwe snapshot nog niet gekoppeld zijn (`python ep_online.py koppel`, VA-58).
+- **Na een mislukte nacht:** bestaat de snapshot van die datum al, dan wordt die gebruikt en niet
+  opnieuw gemaakt (een tweede ingest zou stil een tweede snapshot van 2,9 GB schrijven). Faalde de
+  vorige keer `run_proef.py` of `build_dashboard.py`, dan gaat hij verder vanaf die stap.
+- **Dekking (VA-14):** een tekort stopt de run niet; de tekst staat in het resultaat, ook bij een
+  hergebruikte snapshot (uit de meta van de snapshot).
+- Hij **verwijdert nooit** een GeoPackage of snapshot, en controleert na `run_proef.py` dat elke
+  eerdere `werklijst_nederland_*.csv` byte-gelijk is gebleven.
+
+De datamap is een instelling (`maandrun.data_map`, of `--data`): daar schrijft de ingest de snapshot,
+en `run_proef.py` en `build_dashboard.py` krijgen hem mee als de omgevingsvariabele `VASTGOED_DATA`.
+Die variabele werkt ook los: zonder is de datamap `data/` in deze map. Let op: `output/`, `design/`
+en `register/` blijven in de projectmap, en de paden onder `geopackage`, `nachtcontrole` en
+`bronnen.energielabel.map` zijn eigen instellingen.
+
+De uitkomst, met elke stap, zijn exitcode en tijd, de dekking en de waarschuwingen, staat in
+`data/maandrun.json` (`maandrun.resultaat`), voor de nachtelijke run (VA-74) en het dashboard
+(VA-76). Na een geslaagde maandrun veranderen in git: de nieuwe
+`output/werklijst_nederland_<JJJJ-MM>.csv`, `output/proefresultaat_20_nederland.csv`,
+`design/index.html`, `design/brein.html` en `register/geleverde_panden.csv`.
+
 Voor één stad, zoals Delft (de regressiebasis): zet `doelgebied.nederland: false` met
 `steden: ["Delft"]`, en haal de VBO's op met `python ingest.py` (PDOK WFS) in plaats van
 `ingest_gpkg.py`. De Delft-cijfers en -CSV's veranderen daar niet door.

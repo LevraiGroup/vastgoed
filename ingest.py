@@ -30,7 +30,7 @@ from gebieden import resolve, slug
 from selectie import nl_tal
 
 BASE = Path(__file__).parent
-CACHE = BASE / "data"
+CACHE = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
 CACHE.mkdir(exist_ok=True)
 
 FILTER_TMPL = (

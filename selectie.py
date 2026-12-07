@@ -27,7 +27,7 @@ import snapshots
 from gebieden import slug
 
 BASE = Path(__file__).parent
-DATA = BASE / "data"
+DATA = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
 
 # Indeling van BAG-gebruiksdoelen naar de functiegroepen uit de briefing.
 FUNCTIEGROEP = {

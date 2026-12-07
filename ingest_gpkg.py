@@ -29,7 +29,7 @@ from typing import Iterator
 import snapshots
 
 BASE = Path(__file__).parent
-DATA = BASE / "data"
+DATA = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
 BRON = DATA / "bron"
 TABEL = "verblijfsobject"
 # Pijplijnveld -> kolom in de snapshot (de GeoPackage-namen), plus de gemeente (VA-34 crit. 4).

@@ -33,7 +33,7 @@ from gebieden import resolve, slug
 from selectie import load_config, naar_100
 
 BASE = Path(__file__).parent
-DATA = BASE / "data"
+DATA = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
 OUT = BASE / "design" / "index.html"
 
 MAANDEN = ("jan", "feb", "mrt", "apr", "mei", "jun",

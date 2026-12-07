@@ -18,6 +18,15 @@ geopackage:
   resultaat: "data/bron/controle_geopackage.json"     # uitkomst van de laatste controle (VA-74)
   min_vrij_gb: 25                                     # GeoPackage (7,8 GB) + snapshot (2,9 GB) + marge
 
+# === MAANDRUN (VA-73) =============================================================
+# python maandrun.py bouwt uit het nieuwste bag-light_<datum>.gpkg in geopackage.bron_map de landelijke
+# snapshot, de werklijst en het dashboard (ingest_gpkg.py, run_proef.py, build_dashboard.py), als die
+# GeoPackage nieuwer is dan de nieuwste landelijke snapshot. Hij verwijdert nooit iets.
+# Paden zijn relatief aan deze map, of absoluut.
+maandrun:
+  data_map: "data"                                    # snapshots en panden_*.json; elke stap krijgt hem als VASTGOED_DATA
+  resultaat: "data/maandrun.json"                     # uitkomst van de laatste maandrun (VA-74, VA-76)
+
 # === NACHTELIJKE CONTROLE VAN DE WERKLIJST (VA-75) ================================
 # python werklijst_controle.py vraagt voor elk pand van de nieuwste werklijst_nederland_<JJJJ-MM>.csv
 # de huidige pandstatus en verblijfsobjecten op bij de WFS hierboven (bron.wfs_url), één verzoek per
