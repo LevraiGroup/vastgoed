@@ -191,7 +191,15 @@ def lees_panden(output_map: Path) -> dict[str, dict]:
 
 # ------------------------------------------------------------------------------ bronnen
 class NietVerstuurd(Exception):
-    """Een bron gooit dit alleen als er zeker geen vraag de server heeft verlaten."""
+    """
+    Een bron gooit dit alleen als er zeker geen betaalde vraag de server heeft verlaten. `melding` is
+    optioneel: een Nederlandse regel voor de pagina (bijv. "geen perceel onder het hoofdadres"); zonder
+    melding ziet de gebruiker NIET_VERSTUURD.
+    """
+
+    def __init__(self, *args, melding: str = ""):
+        super().__init__(*args)
+        self.melding = melding
 
 
 @dataclass(frozen=True)
@@ -205,13 +213,16 @@ class Bron:
 
 
 # KVK is gekoppeld sinds VA-56 (Ayman 11-19: account en Railway-variabelen staan), Kadaster Koopsom sinds
-# VA-59 (Ayman 12-03: "bouw dan de kadaster koopsom"; de sleutel staat sinds 11-13 in Railway).
+# VA-59 (Ayman 12-03: "bouw dan de kadaster koopsom"; de sleutel staat sinds 11-13 in Railway), Kadaster
+# eigenaar sinds 12-07 (Ayman: "bouw het in", Q40: "Levrai bevestigt").
+from bronnen import eigenaar as _eigenaar  # noqa: E402
 from bronnen import koopsom as _koopsom  # noqa: E402
 from bronnen import kvk as _kvk  # noqa: E402
 
 GEKOPPELD: dict[str, Bron] = {
     "kvk": Bron(aantal=_kvk.aantal_bevragingen, zoek=_kvk.zoek_voor_bewaker),
     "kadaster_koopsom": Bron(aantal=_koopsom.aantal_bevragingen, zoek=_koopsom.zoek_voor_bewaker),
+    "kadaster_eigenaar": Bron(aantal=_eigenaar.aantal_bevragingen, zoek=_eigenaar.zoek_voor_bewaker),
 }
 
 
@@ -451,13 +462,13 @@ class Bewaker:
         try:
             resultaat = code.zoek(pand, sleutel)
             json.dumps(resultaat)
-        except NietVerstuurd:
+        except NietVerstuurd as nv:
             regel = self.grootboek.vrijgeven(week, post_id)
             self._log(f"BETAALD: {bron} {pand_id} niet verstuurd; " + (regel or f"{kosten} cent vrijgegeven"))
             if regel:  # niet vrijgegeven: dan blijft het ook in het antwoord geteld
                 return 502, {"fout": BRON_FOUT.format(naam=prijs.naam), "kosten_cent": kosten,
                              "resterend_cent": resterend, "week": week}
-            return 502, {"fout": NIET_VERSTUURD.format(naam=prijs.naam), "kosten_cent": 0,
+            return 502, {"fout": nv.melding or NIET_VERSTUURD.format(naam=prijs.naam), "kosten_cent": 0,
                          "resterend_cent": resterend + kosten, "week": week}
         except Exception as fout:  # noqa: BLE001 - verstuurd en mislukt: de kosten blijven staan
             self._log(f"BETAALD: {bron} {pand_id} fout na versturen ({type(fout).__name__}); "

@@ -2527,6 +2527,10 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
   .pand-kvk .kvk-fout{color:var(--crit)}
   .pand-kvk .kvk-stand{margin-top:8px !important;font-size:12.5px;color:var(--ink-2)}
   .pand-kvk .kad-datum{margin:8px 0 2px !important;font-size:15px;font-weight:600}
+  .pand-kvk .eig-lijst{margin:0 0 8px;padding-left:18px}
+  .pand-kvk .eig-lijst li{margin:0 0 6px;overflow-wrap:anywhere}
+  .pand-kvk .eig-recht{color:var(--ink-2)}
+  .pand-kvk .eig-adres{display:block;font-size:12.5px;color:var(--ink-2)}
   .pand-velden{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:0;margin:0}
   .pand-velden dt,.pand-velden dd{padding:8px 0;border-bottom:1px solid var(--grid);font-size:13.5px;margin:0}
   .pand-velden dt{color:var(--ink-2);padding-right:12px}
@@ -3494,6 +3498,60 @@ function kadasterSectie(d) {
   });
   return sec;
 }
+/* Kadaster eigenaar per pand (Ayman 12-07, Q40): wie staat ingeschreven op het perceel onder het hoofdadres.
+   Eén klik = één POST /api/opzoeken; PDOK en Kadaster's productlijst vraagt de server eerst gratis. Namen
+   blijven op de pagina en in het weekgeheugen van de server, nergens anders. */
+const EIG = PAYLOAD.eigenaar || {}, EIG_T = EIG.tekst || {}, EIG_UIT = new Map();
+function eigUitkomst(uit, j, ok) {
+  uit.textContent = "";
+  if (!ok) { uit.appendChild(maak("p", "kvk-fout", (j && j.fout) || EIG_T.geenServer)); return; }
+  const r = j.resultaat || {}, st = r.status;
+  if (st === "gevonden") {
+    const lijst = maak("ul", "eig-lijst");
+    (r.eigenaren || []).forEach(e => {
+      const li = maak("li");
+      li.appendChild(maak("b", null, e.naam));
+      const bij = [e.recht, e.aandeel ? zet(EIG_T.aandeel, {aandeel: e.aandeel}) : ""].filter(Boolean).join(" · ");
+      if (bij) li.appendChild(maak("span", "eig-recht", " · " + bij));
+      if (e.adres) li.appendChild(maak("span", "eig-adres", zet(EIG_T.adres, {adres: e.adres})));
+      lijst.appendChild(li);
+    });
+    uit.appendChild(lijst);
+    uit.appendChild(maak("p", null, zet(EIG_T.perceel, {perceel: r.perceel, adres: r.adres})));
+  } else if (st === "geen") {
+    uit.appendChild(maak("p", "kvk-adres", zet(EIG_T.geen, {perceel: r.perceel})));
+  } else {
+    uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel})));
+  }
+  if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.opgehaald, {datum: datumNL(r.opgehaald)})));
+}
+function eigenaarSectie(d) {
+  const sec = maak("section", "pand-kvk pand-eigenaar"); sec.setAttribute("aria-label", EIG_T.kop || "Eigenaar");
+  sec.append(maak("h3", null, EIG_T.kop), maak("p", null, EIG_T.uitleg));
+  const uit = maak("div", "kvk-uit"); uit.setAttribute("aria-live", "polite");
+  const prijs = EIG.prijs;
+  if (!d.kad || !prijs) { uit.appendChild(maak("p", null, EIG_T.geenAdres)); sec.appendChild(uit); return sec; }
+  const kost = euro(prijs);
+  const knop = maak("button", null, `${EIG_T.knop} · ${kost}`); knop.type = "button";
+  knop.setAttribute("aria-label", `${EIG_T.knop}: perceel onder het hoofdadres, kost ${kost}`);
+  sec.append(knop, uit);
+  const eerder = EIG_UIT.get(d.id); if (eerder) eigUitkomst(uit, eerder, true);
+  knop.addEventListener("click", () => {
+    if (knop.disabled) return;
+    knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, EIG_T.bezig));
+    const af = (j, ok) => {
+      const goed = ok && j && j.resultaat && !j.resultaat.fout;
+      if (goed) EIG_UIT.set(d.id, j);
+      if (sec.isConnected) eigUitkomst(uit, j, ok); knop.disabled = false;
+    };
+    if (typeof fetch !== "function") return af(null, false);
+    fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id})})
+      .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
+      .catch(() => af(null, false));
+  });
+  return sec;
+}
 const VELDEN = PAYLOAD.velden || [], WAARDEN = PAYLOAD.waarden || [], PLEK = PAYLOAD.plek || {};
 const locatie = p => { if (!p) return null; const zet = s => s.replace("{b}", p.b).replace("{ll}", p.ll);
   return {foto: zet(PLEK.foto), maps: zet(PLEK.maps), streetview: zet(PLEK.streetview)}; };
@@ -3526,6 +3584,7 @@ function openPand(d, opener) {
   romp.appendChild(links);
   romp.appendChild(kvkSectie(d));   // VA-56: de KVK-knop, met de prijs vóór de klik
   romp.appendChild(kadasterSectie(d));   // VA-83: de Kadaster-knop, € 0,45 vóór de klik
+  romp.appendChild(eigenaarSectie(d));   // Ayman 12-07: de eigenaar van het perceel, € 0,24 vóór de klik
   romp.appendChild(LD.sectie(d));   // Ayman 12-03: aangeschreven, gebeld, uitkomst, opbrengst
   const dl = maak("dl", "pand-velden");
   det.w.forEach((nr, i) => {
@@ -6420,6 +6479,41 @@ def kadaster_blok() -> dict:
     return {"prijs": cent, "tekst": KADASTER_TEKST}
 
 
+# Ayman 12-07 (Q40): de eigenaar-knop. Concept van Rex, naar VA-83; Lumi mag herschrijven. Geen kosten- of
+# budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de €2 op is.
+EIGENAAR_TEKST = {
+    "kop": "Kadaster: wie is de eigenaar",
+    "uitleg": "Een klik vraagt Kadaster wie als eigenaar staat ingeschreven op het perceel onder het hoofdadres.",
+    "knop": "Zoek eigenaar op",
+    "bezig": "Kadaster wordt opgevraagd…",
+    "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
+    "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
+                  "die deze week al gelukt is, kost dan niets.",
+    "aandeel": "aandeel {aandeel}",
+    "adres": "Adres eigenaar: {adres}",
+    "perceel": "Perceel {perceel}, onder het hoofdadres ({adres}). Een pand kan op meer percelen staan.",
+    "geen": "Kadaster gaf geen eigenaar voor perceel {perceel}.",
+    "appartementsrechten": "Perceel {perceel} is in appartementsrechten gesplitst. Deze opzoeking geeft dan "
+                           "geen eigenaar; elk appartement heeft een eigen eigenaar.",
+    "afgeschermd": "Kadaster schermt de eigenaar van perceel {perceel} af. Er is geen naam geleverd.",
+    "sleutel_geweigerd": "Kadaster weigerde onze sleutel. De sleutel in Railway moet worden gecontroleerd.",
+    "limiet_kadaster": "Kadaster leverde niet: het tegoed of het maximum bij Kadaster zelf is bereikt.",
+    "fout": "Kadaster gaf geen bruikbaar antwoord. Probeer het later opnieuw.",
+    "opgehaald": "Opgehaald op {datum}.",
+}
+
+
+def eigenaar_blok() -> dict:
+    """Prijs per pand en de teksten voor de eigenaar-knop. Geen geldige prijs: geen knop (prijs null)."""
+    try:
+        cent = load_config()["betaalde_bronnen"]["kadaster_eigenaar"]["prijs_cent"]
+    except Exception:  # noqa: BLE001 - zonder prijs geen knop; betaald.py weigert dan ook
+        cent = None
+    if isinstance(cent, bool) or not isinstance(cent, int) or cent < 1:
+        cent = None
+    return {"prijs": cent, "tekst": EIGENAAR_TEKST}
+
+
 def kvk_blok() -> dict:
     """Prijs per bevraging en de teksten voor de KVK-knop. Geen geldige prijs: geen knop (prijs null)."""
     try:
@@ -6437,6 +6531,7 @@ def render(payload: dict) -> str:
                "bewaar": payload.get("bewaar") or bewaar_blok([]),  # elke kaart en elk pand (VA-90)
                "kvk": payload.get("kvk") or kvk_blok(),  # de KVK-knop per pand (VA-56)
                "kadaster": payload.get("kadaster") or kadaster_blok(),  # de Kadaster-knop per pand (VA-83)
+               "eigenaar": payload.get("eigenaar") or eigenaar_blok(),  # de eigenaar-knop per pand (Ayman 12-07)
                "leadadmin": {"tekst": {**LEADS_TEKST, "maxNotitie": leadsmod.MAX_NOTITIE}}}  # de leadadministratie (Ayman 12-03)
     tip = payload["peildatum_tip"]
     # Zonder 'pagina' (een payload van vóór VA-39, of een test) de teksten van een gebied als Delft.

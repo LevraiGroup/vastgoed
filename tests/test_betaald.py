@@ -581,7 +581,7 @@ class Sleutels(Opzet):
         self.assertEqual((status, antwoord["fout"]), (503, "Nepbron is nog niet gekoppeld. Er is niets opgevraagd."))
 
     def test_kvk_en_kadaster_zijn_gekoppeld(self):
-        self.assertEqual(set(betaald.GEKOPPELD), {"kvk", "kadaster_koopsom"})  # VA-56 en VA-59
+        self.assertEqual(set(betaald.GEKOPPELD), {"kvk", "kadaster_koopsom", "kadaster_eigenaar"})  # VA-56, VA-59, 12-07
 
 
 # --------------------------------------------------------------------- de deploy van vandaag

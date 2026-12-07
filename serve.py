@@ -22,7 +22,7 @@ altijd door de bewaker in betaald.py (plafond 200 cent per ISO-week, prijzen in 
     VASTGOED_GROOTBOEK        pad naar het weekgrootboek (JSON) op blijvende opslag; zonder
                               dit pad wordt elke betaalde opzoeking geweigerd
     VASTGOED_WEEKLIMIET_CENT  lager plafond in centen (standaard en maximaal 200)
-    KVK_API_KEY, KADASTER_KOOPSOM_KEY   sleutels; welke variabele bij welke bron hoort, staat
+    KVK_API_KEY, KADASTER_KOOPSOM_KEY, KADASTER_EIGENAAR_KEY   sleutels; welke variabele bij welke bron hoort, staat
                               in config.yaml (betaalde_bronnen.*.sleutel_variabele)
 Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /api/panden, alleen
 met een geldige sessie. Het bestand staat in VASTGOED_BEWAARD of anders in bewaard.json op het
