@@ -6136,7 +6136,14 @@ def brein_html(b: dict, lijst: str = "proefresultaat") -> str:
             f'<span class="getal">{getal}</span><span class="pijl" aria-hidden="true">▶</span>'
             f'<span class="sub">{st["sub"]}</span></button>'
             f'<div class="regel" id="regel-{st["id"]}" hidden>{st["regel"]}</div></li>')
-    data = {"stappen": [{"id": s["id"], "tip": s["tip"]} for s in b["stappen"]], "cats": b["cats"],
+    def aantal(st: dict) -> int | None:   # het ruwe aantal achter het getal, alleen voor het licht van het brein
+        if st["id"] == "verdeling":
+            return sum(b["split"]) if b["split"] else None
+        cijfers = re.sub(r"\D", "", st["getal"] or "")
+        return int(cijfers) if cijfers else None
+
+    data = {"stappen": [{"id": s["id"], "tip": s["tip"], "naam": s["naam"], "getal": s["getal"], "n": aantal(s)}
+                        for s in b["stappen"]], "cats": b["cats"], "hud": T["route.label"],
             "split": b["split"], "kern": b["kern"], "bots": b["bots"],
             "knop": {k: T[k] for k in ("knop.stil", "knop.stil.aria", "knop.beweeg", "knop.beweeg.aria")}}
     return (BREIN_TEMPLATE
@@ -6175,14 +6182,19 @@ BREIN_TEMPLATE = r"""<!doctype html>
 __STIJL__
   .vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* ===================== BREIN (VA-98, VA-99, Lumi): de navy van de band, glas, één hoge schaduw ===================== */
-  .brein{position:relative;isolation:isolate;overflow:hidden;background:var(--held);border-radius:18px;
-    box-shadow:var(--schaduw-hoog);color:#fff;display:grid;grid-template-columns:minmax(0,58fr) minmax(0,42fr);
-    gap:18px;padding:22px}
-  .brein::before{content:"";position:absolute;left:8%;top:6%;width:50%;aspect-ratio:1;border-radius:50%;z-index:-1;
-    background:radial-gradient(circle,var(--gloed),transparent 62%);pointer-events:none}
+  .brein{position:relative;isolation:isolate;overflow:hidden;border-radius:18px;
+    background:radial-gradient(ellipse at 30% 42%,#0f2c3a 0%,rgba(10,21,36,0) 58%),
+      linear-gradient(rgba(79,209,197,.045) 1px,transparent 1px) 0 0/28px 28px,
+      linear-gradient(90deg,rgba(79,209,197,.045) 1px,transparent 1px) 0 0/28px 28px,
+      linear-gradient(160deg,#0b1628 0%,#070d1a 60%,#050912 100%);
+    border:1px solid rgba(79,209,197,.16);
+    box-shadow:var(--schaduw-hoog),inset 0 1px 0 rgba(255,255,255,.05);color:#fff;display:grid;
+    grid-template-columns:minmax(0,58fr) minmax(0,42fr);gap:18px;padding:22px}
+  .brein::before{content:"";position:absolute;left:4%;top:4%;width:56%;aspect-ratio:1;border-radius:50%;z-index:-1;
+    background:radial-gradient(circle,rgba(79,209,197,.18),rgba(42,120,214,.08) 40%,transparent 66%);pointer-events:none}
   .doek-vak{position:relative;align-self:start;min-width:0}
   @media (min-width:801px){ .doek-vak{position:sticky;top:16px} }   /* de ring van een open stap blijft in beeld */
-  .brein canvas{display:block;width:100%;aspect-ratio:1;max-width:620px;margin:0 auto}
+  .brein canvas{display:block;width:100%;aspect-ratio:50/43;max-width:680px;margin:0 auto;cursor:pointer}
   .stil-knop{position:absolute;right:22px;top:16px;z-index:2;font:inherit;font-size:12px;font-weight:650;color:#fff;
     background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:5px 11px;
     min-height:28px;cursor:pointer}
@@ -6193,16 +6205,19 @@ __STIJL__
   .route>li{border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
   .brein.klaar .route>li{transition:background-color .2s,border-color .2s}
-  .route>li.actief{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.34)}
+  .route>li.actief{background:rgba(79,209,197,.1);border-color:rgba(79,209,197,.55);
+    box-shadow:0 0 0 1px rgba(79,209,197,.25),0 0 26px rgba(79,209,197,.18),inset 0 1px 0 rgba(255,255,255,.08)}
+  @media (hover:hover){ .route>li:hover{border-color:rgba(79,209,197,.34)} }
   .route>li.wl{background:color-mix(in srgb,var(--s3) 20%,transparent);border-color:color-mix(in srgb,var(--s3) 58%,transparent)}
   .stap{all:unset;box-sizing:border-box;display:grid;grid-template-columns:22px minmax(0,1fr) auto 14px;align-items:baseline;
     column-gap:10px;width:100%;padding:9px 12px 10px;cursor:pointer;border-radius:12px}
   .stap:focus-visible{outline:2px solid #fff;outline-offset:2px}
-  .stap .nr{font-size:11px;font-weight:800;color:var(--nav-label);font-variant-numeric:tabular-nums}
+  .stap .nr{font:800 11px ui-monospace,'JetBrains Mono','Cascadia Mono',Consolas,monospace;color:#4fd1c5;font-variant-numeric:tabular-nums}
   .stap .naam{font-weight:700;font-size:14px;min-width:0}
   .stap .sub{grid-column:2 / 4;font-size:12px;color:var(--nav-tekst);min-width:0}
   .stap .sub .noot{display:block;margin-top:3px}
-  .stap .getal{font-size:19px;font-weight:750;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+  .stap .getal{font-size:19px;font-weight:750;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;
+    text-shadow:0 0 18px rgba(79,209,197,.35)}
   .stap .pijl{font-size:11px;color:var(--nav-label)}
   .brein.klaar .stap .pijl{transition:transform .2s}
   .stap[aria-expanded="true"] .pijl{transform:rotate(90deg)}
@@ -6224,7 +6239,7 @@ __STIJL__
   .brein-tip[hidden]{display:none}
   @media (max-width:800px){
     .brein{grid-template-columns:minmax(0,1fr);padding:48px 12px 16px}
-    .brein canvas{max-width:420px}
+    .brein canvas{max-width:460px}
     .stil-knop{right:12px;top:12px}
     .route{margin-top:4px}
     .regel{padding-left:14px}
@@ -6285,13 +6300,17 @@ const BREIN = __BREIN__;
   }, true);
 })();
 
-/* ============================ BREIN (VA-98, VA-99) ============================
-   Elke ring is één stap van de route, van buiten naar binnen in dezelfde volgorde als de lijst; het nummer staat
-   op twaalf uur. De ringen zijn niet op schaal; binnen een ring wel (A–E en de verdeling). Alle tekst staat al in
-   de HTML of in BREIN; het script tekent alleen. */
+/* ============================ BREIN (VA-98, VA-99; neurale kern, Ayman 12-07) ============================
+   Het selectiebrein als neurale kern, naar de kern van Marketing Agents en E-com Agents. Onder: een schijf van banen,
+   elke baan één stap van de route, van buiten naar binnen in dezelfde volgorde als de lijst; het nummer staat links
+   op de baan. Stippen draaien in een kolk naar de kern in het midden, de werklijst. Boven: een draaiend brein van
+   lichtstippen, gevoed door een lichtbundel uit de kern. De banen zijn niet op schaal; binnen een baan wel (A–E en de
+   verdeling). De lobben van het brein hebben de kleur en de verhouding van A–E. Open een stap en het brein licht op
+   naar wat die stap doorlaat (een wortel van het aandeel, alleen beeld). Alle tekst staat al in de HTML of in BREIN;
+   het script tekent alleen. */
 (() => {
   "use strict";
-  const M = Math, D = document, root = D.documentElement;
+  const M = Math, D = document, root = D.documentElement, TAU = 2 * M.PI;
   const vak = D.getElementById("brein"), cv = D.getElementById("doek"), x = cv.getContext("2d");
   const rm = matchMedia("(prefers-reduced-motion: reduce)");
   const STAPPEN = BREIN.stappen, N = STAPPEN.length, CATS = BREIN.cats, SPLIT = BREIN.split;
@@ -6301,140 +6320,343 @@ const BREIN = __BREIN__;
   const idx = id => STAPPEN.findIndex(s => s.id === id);
   const I = {vbo: idx("vbo"), panden: idx("panden"), a_e: idx("a_e"), geschikt: idx("geschikt"), register: idx("register"),
              loting: idx("loting"), verdeling: idx("verdeling"), werklijst: idx("werklijst")};
-  // Hoeveel stippen een ring doorlaat: alleen beeld, geen cijfer.
+  // Hoeveel stippen een baan doorlaat: alleen beeld, geen cijfer.
   const DOOR = {vbo: .9, panden: .5, a_e: .62, geschikt: .97, register: 1, loting: .9, verdeling: 1, werklijst: 1};
-  const KERN = R[I.werklijst];
-  let W = 0, c = 0, act = -1, hover = -1, klok = 0, raf = 0, last = 0, zicht = true, stil = false, kl = {};
+  const KERN = R[I.werklijst], PL = .3;   // PL: hoe plat de schijf is; we kijken schuin van boven
+  // Hoeveel van het brein oplicht per stap: het aandeel van de eerste stap, tot de macht .3. Onbekend: als de vorige.
+  const LICHT = [];
+  { const n0 = STAPPEN[0].n; let v = 1;
+    STAPPEN.forEach(s => { if (n0 && s.n != null) v = M.max(.035, M.pow(s.n / n0, .3)); LICHT.push(v); }); }
+  const RUST = .7;
+  let W = 0, H = 0, c = 0, h = 0, sy0 = 0, by = 0, act = -1, hover = -1, catAan = -1, klok = 0, hoek = .5, vaart = 0, flits = 0;
+  let raf = 0, last = 0, zicht = true, stil = false, kl = {}, licht = RUST;
   const css = n => getComputedStyle(root).getPropertyValue(n).trim();
   const catTot = CATS.reduce((s, k) => s + k.n, 0) || 1;
   const catHoek = [];
-  { let a = -M.PI / 2 + .06; for (const k of CATS) { const w = (k.n / catTot) * (2 * M.PI - .3); catHoek.push([a, a + M.max(w - .06, 0)]); a += w; } }
-  const inBoog = (h, [p, q]) => { let t = h; while (t < p) t += 2 * M.PI; while (t > p + 2 * M.PI) t -= 2 * M.PI; return t <= q; };
+  { let a = -M.PI / 2 + .06; for (const k of CATS) { const w = (k.n / catTot) * (TAU - .3); catHoek.push([a, a + M.max(w - .06, 0)]); a += w; } }
+  const inBoog = (hk, [p, q]) => { let t = hk; while (t < p) t += TAU; while (t > p + TAU) t -= TAU; return t <= q; };
+  const MONO = "ui-monospace,'JetBrains Mono','Cascadia Mono',Consolas,monospace";
+  const TEAL = "#4fd1c5";
+
+  // ---- het brein: twee hersenhelften uit een Fibonacci-bol, kleine hersenen en hersenstam (vast zaad, elke keer gelijk)
+  let zaad = 7;
+  const rnd = () => (zaad = (zaad * 16807) % 2147483647) / 2147483647;
+  const PT = [], NH = 2600;
+  for (let i = 0; i < NH; i++) {
+    const kant = i % 2 ? 1 : -1, k = i >> 1, m = NH / 2;
+    const fy = 1 - (2 * (k + .5)) / m, r = M.sqrt(1 - fy * fy), th = k * 2.399963;
+    const plooi = 1 + .07 * M.sin(9 * th + 4 * fy) * M.cos(7 * fy + 2 * th);
+    let px = M.cos(th) * r * .46 * plooi, py = fy * .6 * plooi, pz = M.sin(th) * r * .92 * plooi;
+    if (px * kant < -.05) px = -.05 * kant + (px + .05 * kant) * .22;   // de platte binnenwand tussen de helften
+    if (py < -.32) py = -.32 + (py + .32) * .45;                          // een vlakkere onderkant
+    PT.push({x: px + kant * .31, y: py, z: pz, rang: (i * .618034) % 1, cat: -1, sl: M.atan2(pz, px * kant) + py * .9});
+  }
+  for (let i = 0; i < 300; i++) {
+    const fy = 1 - (2 * (i + .5)) / 300, r = M.sqrt(1 - fy * fy), th = i * 2.399963;
+    PT.push({x: M.cos(th) * r * .36, y: -.46 + fy * .15, z: -.58 + M.sin(th) * r * .24, rang: rnd(), cat: -1});
+  }
+  for (let i = 0; i < 90; i++) {
+    const t = i / 90, a = i * 2.4;
+    PT.push({x: M.cos(a) * .07, y: -.42 - t * .48, z: -.3 + M.sin(a) * .07, rang: rnd(), cat: -1});
+  }
+  // De lobben: de stippen van de helften op volgorde rond het brein, verdeeld in de verhouding van A–E.
+  { const v = PT.slice(0, NH).sort((p, q) => p.sl - q.sl); let j = 0, acc = 0;
+    v.forEach((p, n) => { while (j < CATS.length - 1 && n / NH >= acc + CATS[j].n / catTot) { acc += CATS[j].n / catTot; j++; } p.cat = CATS.length ? j : -1; }); }
+  const KNOOP = [14, 1987, 288, 1702, 527, 2213, 845, 150, 1100, 640, 1377, 2420];   // vaste plekken op het oppervlak
 
   function maat() {
     const b = cv.getBoundingClientRect(), dpr = M.min(2, devicePixelRatio || 1);
     if (!b.width) return;
-    W = b.width; c = W / 2; cv.width = M.round(W * dpr); cv.height = M.round(W * dpr); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    W = b.width; H = b.height || W; c = W / 2; h = c * .94; sy0 = H * .73; by = H * .35;
+    cv.width = M.round(W * dpr); cv.height = M.round(H * dpr); x.setTransform(dpr, 0, 0, dpr, 0, 0);
     kl = Object.fromEntries(["--s1", "--s2", "--s3", "--s4", "--s5", "--nav-tekst", "--nav-label", "--brand", "--muted"].map(k => [k, css(k)]));
     teken();
   }
-  const alfa = i => act < 0 ? (hover === i ? 1 : .8) : (act === i ? 1 : .3);
-  function boog(r, a0, a1, kleur, a, dik, streep) {
-    x.beginPath(); x.arc(c, c, r, a0, a1); x.globalAlpha = a; x.strokeStyle = kleur; x.lineWidth = dik;
-    x.setLineDash(streep || []); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+  const catKleur = j => kl["--s" + (j + 1)] || "#fff";
+  const alfa = i => act < 0 ? (hover === i ? 1 : .7) : (act === i ? 1 : .25);
+  const op = (hk, rr) => [c + M.cos(hk) * rr, sy0 + M.sin(hk) * rr * PL];
+
+  // Een stuk van een baan op de schijf, alleen het deel achter (voor=false) of voor de kern.
+  function baan(rr, a0, a1, kleur, a, dik, streep, voor, gloei) {
+    const lo = voor ? 0 : M.PI, hi = lo + M.PI;
+    x.globalAlpha = a * (voor ? 1 : .55); x.strokeStyle = kleur; x.lineWidth = dik; x.setLineDash(streep || []);
+    if (gloei) { x.shadowColor = kleur; x.shadowBlur = 16; }
+    for (let k = -2; k <= 2; k++) {
+      const p = M.max(a0, lo + k * TAU), q = M.min(a1, hi + k * TAU);
+      if (q > p) { x.beginPath(); x.ellipse(c, sy0, rr, rr * PL, 0, p, q); x.stroke(); }
+    }
+    x.shadowBlur = 0; x.setLineDash([]); x.globalAlpha = 1;
   }
-  // Stippen lopen van buiten naar de kern; vallen grijs weg of gaan door; krijgen hun kleur bij A–E.
-  const S = [];
-  function nieuw(s) { s.h = M.random() * 2 * M.PI; s.r = .97 + M.random() * .03; s.v = .05 + M.random() * .05; s.k = null; s.weg = 0; s.ring = 0; s.bots = 0; return s; }
-  for (let i = 0; i < 260; i++) {
+
+  function banen(voor) {
+    const licht2 = kl["--nav-tekst"];
+    STAPPEN.forEach((st, i) => {
+      const rr = h * R[i], a = alfa(i), g = act === i;
+      if (st.id === "vbo") {          // een wijd veld van vage stippen, als sterren rond de schijf
+        x.fillStyle = licht2;
+        for (let j = 0; j < 460; j++) {
+          const hk = j * 2.39996 + klok * .03, s = M.sin(hk);
+          if ((s > 0) !== voor) continue;
+          const [px, py] = op(hk, h * (.84 + (j * 37 % 15) / 100));
+          x.globalAlpha = M.min(1, (.14 + .26 * (s + 1) / 2) * a / .7 * (g ? 2 : 1)); x.fillRect(px, py, 1.4, 1.4);
+        }
+        x.globalAlpha = 1;
+      } else if (st.id === "panden") baan(rr, 0, TAU, licht2, .6 * a, 1.3, [1.5, 4], voor, g);
+      else if (st.id === "a_e") CATS.forEach((k, j) => {
+        if (catHoek[j][1] <= catHoek[j][0]) return;
+        const aan = catAan < 0 || catAan === j;
+        baan(rr, catHoek[j][0], catHoek[j][1], catKleur(j), a * (aan ? 1 : .3), M.max(4, h * .028), null, voor, g || catAan === j);
+      });
+      else if (st.id === "geschikt") { x.lineDashOffset = -klok * 12; baan(rr, 0, TAU, kl["--s3"], .85 * a, 1.5, [3, 5], voor, g); x.lineDashOffset = 0; }
+      else if (st.id === "register") baan(rr, -M.PI / 2 + .14, 1.5 * M.PI - .14, "#fff", .6 * a, 1.2, null, voor, g);
+      else if (st.id === "loting") {  // korte streepjes, schudden één keer per ronde en liggen dan stil
+        const schud = (klok % 8) < 1.2 ? M.sin(klok * 40) * .03 : 0;
+        x.strokeStyle = "#fff"; x.lineWidth = 1.2;
+        if (g) { x.shadowColor = "#fff"; x.shadowBlur = 10; }
+        for (let j = 0; j < 72; j++) {
+          const hk = j / 72 * TAU + schud * ((j * 7) % 3 - 1), s = M.sin(hk);
+          if ((s > 0) !== voor) continue;
+          const [x0, y0] = op(hk, rr - 4), [x1, y1] = op(hk, rr + 4);
+          x.globalAlpha = .6 * a * (voor ? 1 : .55); x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
+        }
+        x.shadowBlur = 0; x.globalAlpha = 1;
+      } else if (st.id === "verdeling" && SPLIT) {   // twee bogen in de verhouding van de werklijst
+        const tot = (SPLIT[0] + SPLIT[1]) || 1, gg = SPLIT[0] / tot * (TAU - .2), a0 = -M.PI / 2 + .05, dik = M.max(3, h * .02);
+        if (SPLIT[0]) baan(rr, a0, a0 + gg, kl["--s1"], a, dik, null, voor, g);
+        if (SPLIT[1]) baan(rr, a0 + gg + .1, a0 + TAU - .05, "#fff", .8 * a, dik, null, voor, g);
+      }
+    });
+  }
+
+  // Stippen draaien in een kolk van buiten naar de kern; vallen grijs weg of gaan door; krijgen hun kleur bij A–E.
+  // Wie de kern haalt, stijgt als vonk door de bundel naar het brein.
+  const S = [], V = [];
+  function nieuw(s) { s.h = M.random() * TAU; s.r = .97 + M.random() * .03; s.v = .05 + M.random() * .05; s.k = -1; s.weg = 0; s.ring = 0; s.bots = 0; return s; }
+  for (let i = 0; i < 340; i++) {
     const s = nieuw({}); s.r = KERN + M.random() * (1 - KERN); s.ring = R.findIndex(q => q < s.r); if (s.ring < 0) s.ring = N - 1;
-    if (s.ring > I.a_e) { const j = CATS.findIndex((k, n) => inBoog(s.h, catHoek[n])); s.k = "--s" + ((j < 0 ? 2 : j) + 1); }
+    if (s.ring > I.a_e) s.k = CATS.findIndex((k, n) => inBoog(s.h, catHoek[n]));
     S.push(s);
   }
   function stap(dt) {
-    klok += dt;
+    klok += dt; hoek += dt * (.22 + vaart); vaart *= M.pow(.35, dt); flits = M.max(0, flits - dt * 1.6);
+    const doel = act >= 0 ? LICHT[act] : (hover >= 0 ? LICHT[hover] : RUST);
+    licht += (doel - licht) * M.min(1, dt * 3);
     for (const s of S) {
-      if (s.weg) { s.weg -= dt; if (s.weg <= 0) nieuw(s); continue; }
+      if (s.weg) { s.weg -= dt; s.h += dt * .05; if (s.weg <= 0) nieuw(s); continue; }
       if (s.bots) { s.bots -= dt; s.r += s.v * dt * 1.5; continue; }
       s.r -= s.v * dt * (1 - s.r * .3);
+      s.h += dt * (.08 + .6 * (1 - s.r));     // hoe dieper, hoe sneller rond
       if (s.ring < N - 1 && s.r <= R[s.ring]) {
         const id = STAPPEN[s.ring].id;
         if (id === "register" && BREIN.bots && M.random() < .04) { s.bots = .5; continue; }   // een geleverd pand kaatst terug
         if (M.random() > DOOR[id]) { s.weg = .9; continue; }
-        if (s.ring === I.a_e) { const j = CATS.findIndex((k, n) => inBoog(s.h, catHoek[n])); s.k = "--s" + ((j < 0 ? 2 : j) + 1); }
+        if (s.ring === I.a_e) s.k = CATS.findIndex((k, n) => inBoog(s.h, catHoek[n]));
         s.ring++;
       }
-      if (s.r < KERN * .9) nieuw(s);
+      if (s.r < KERN * .9) { flits = M.min(1, flits + .25); if (V.length < 40) V.push({f: 0, k: s.k, dx: (M.random() - .5) * 8}); nieuw(s); }
     }
+    for (const v of V) v.f += dt * .7;
+    while (V.length && V[0].f >= 1) V.shift();
   }
+  function stippen(voor) {
+    for (const s of S) {
+      const sn = M.sin(s.h); if ((sn > 0) !== voor) continue;
+      const [px, py] = op(s.h, h * s.r), d = (sn + 1) / 2;
+      x.globalAlpha = s.weg ? M.max(0, s.weg) * .35 : (.45 + .5 * d);
+      x.fillStyle = s.weg ? kl["--muted"] : (s.k >= 0 ? catKleur(s.k) : "#fff");
+      x.beginPath(); x.arc(px, py, (s.k >= 0 ? 1.9 : 1.3) * (.7 + .5 * d), 0, TAU); x.fill();
+    }
+    x.globalAlpha = 1;
+  }
+
+  // Het brein draaien en projecteren: rond de verticale as, dan iets voorover, zodat we schuin van boven kijken.
+  const KANTEL = -.3, kc = M.cos(KANTEL), ks = M.sin(KANTEL);
+  function projecteer(sc) {
+    const co = M.cos(hoek), si = M.sin(hoek);
+    return PT.map(p => {
+      const x1 = p.x * co + p.z * si, z1 = -p.x * si + p.z * co;
+      const y1 = p.y * kc - z1 * ks, z2 = p.y * ks + z1 * kc, k = 1 / (1 - z2 * .3);
+      return {x: c + x1 * sc * k, y: by - y1 * sc * k, z: z2, k, rang: p.rang, cat: p.cat};
+    });
+  }
+  function hersenen(P, voor) {
+    const kleur = act < 0 || act >= I.a_e, aan = q => q.rang < licht && (catAan < 0 || q.cat === catAan);
+    for (const q of P) {             // eerst wat niet oplicht: een vage grijze vorm
+      if ((q.z >= 0) !== voor || aan(q)) continue;
+      const d = (q.z + 1) / 2, r = .9 * q.k * (.55 + .45 * d);
+      x.globalAlpha = .08 + .26 * d; x.fillStyle = "#8a9ab4"; x.fillRect(q.x - r, q.y - r, r * 2, r * 2);
+    }
+    x.globalCompositeOperation = "lighter";   // wat oplicht telt op: dichte plekken gloeien
+    for (const q of P) {
+      if ((q.z >= 0) !== voor || !aan(q)) continue;
+      const d = (q.z + 1) / 2, r = .95 * q.k * (.6 + .5 * d);
+      x.fillStyle = kleur && q.cat >= 0 ? catKleur(q.cat) : TEAL;
+      x.globalAlpha = (.05 + .09 * d) * (voor ? 1 : .7); x.fillRect(q.x - r * 2.6, q.y - r * 2.6, r * 5.2, r * 5.2);
+      x.globalAlpha = .28 + .72 * d * d; x.fillRect(q.x - r, q.y - r, r * 2, r * 2);
+    }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+
   function teken() {
     if (!W) return;
-    x.clearRect(0, 0, W, W);
-    const h = c * .96, licht = kl["--nav-tekst"];
-    STAPPEN.forEach((st, i) => {
-      const r = h * R[i], a = alfa(i);
-      if (st.id === "vbo") {          // een wijd veld van vage stippen
-        x.fillStyle = licht;
-        for (let j = 0; j < 340; j++) { const hk = j * 2.39996 + klok * .02, rr = h * (.86 + (j * 37 % 13) / 100);
-          x.globalAlpha = .18 * a / .8; x.fillRect(c + M.cos(hk) * rr, c + M.sin(hk) * rr, 1.3, 1.3); }
-        x.globalAlpha = 1;
-      } else if (st.id === "panden") boog(r, 0, 2 * M.PI, licht, .55 * a, 1.4, [1.5, 4]);
-      else if (st.id === "a_e") CATS.forEach((k, j) => { if (catHoek[j][1] > catHoek[j][0]) boog(r, catHoek[j][0], catHoek[j][1], kl["--s" + (j + 1)], a, M.max(6, h * .04)); });
-      else if (st.id === "geschikt") { x.lineDashOffset = -klok * 9; boog(r, 0, 2 * M.PI, kl["--s3"], .75 * a, 1.3, [3, 5]); x.lineDashOffset = 0; }
-      else if (st.id === "register") boog(r, -M.PI / 2 + .12, 1.5 * M.PI - .12, "#fff", .5 * a, 1.2);
-      else if (st.id === "loting") {  // korte streepjes, schudden één keer per ronde en liggen dan stil
-        const schud = (klok % 8) < 1.2 ? M.sin(klok * 40) * .03 : 0;
-        x.strokeStyle = "#fff"; x.lineWidth = 1.2; x.globalAlpha = .55 * a;
-        for (let j = 0; j < 60; j++) { const hk = j / 60 * 2 * M.PI + schud * ((j * 7) % 3 - 1);
-          x.beginPath(); x.moveTo(c + M.cos(hk) * (r - 3), c + M.sin(hk) * (r - 3)); x.lineTo(c + M.cos(hk) * (r + 3), c + M.sin(hk) * (r + 3)); x.stroke(); }
-        x.globalAlpha = 1;
-      } else if (st.id === "verdeling" && SPLIT) {   // twee bogen in de verhouding van de werklijst
-        const tot = (SPLIT[0] + SPLIT[1]) || 1, g = SPLIT[0] / tot * (2 * M.PI - .2), a0 = -M.PI / 2 + .05, dik = M.max(4, h * .025);
-        if (SPLIT[0]) boog(r, a0, a0 + g, kl["--s1"], a, dik);
-        if (SPLIT[1]) boog(r, a0 + g + .1, a0 + 2 * M.PI - .05, "#fff", .8 * a, dik);
+    x.clearRect(0, 0, W, H);
+    const kr = M.max(14, h * KERN * .42), adem = .5 + .5 * M.sin(klok * 1.8), bs = M.min(h * .5, H * .43);
+    // gloed achter het brein en onder de schijf
+    let g = x.createRadialGradient(c, by, 0, c, by, bs * 1.1);
+    g.addColorStop(0, `rgba(79,209,197,${.15 + .05 * adem})`); g.addColorStop(.55, "rgba(42,120,214,.06)"); g.addColorStop(1, "rgba(42,120,214,0)");
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    x.save(); x.translate(c, sy0); x.scale(1, PL);
+    g = x.createRadialGradient(0, 0, 0, 0, 0, h);
+    g.addColorStop(0, "rgba(27,175,122,.22)"); g.addColorStop(.5, "rgba(42,120,214,.07)"); g.addColorStop(1, "rgba(42,120,214,0)");
+    x.fillStyle = g; x.beginPath(); x.arc(0, 0, h, 0, TAU); x.fill(); x.restore();
+    banen(false); stippen(false);
+    // de bundel: van de kern omhoog naar het hart van het brein
+    const bw = kr * (.8 + .25 * adem + .4 * flits);
+    g = x.createLinearGradient(0, sy0, 0, by);
+    g.addColorStop(0, `rgba(126,240,196,${.5 + .3 * flits})`); g.addColorStop(1, "rgba(79,209,197,.04)");
+    x.globalCompositeOperation = "lighter"; x.fillStyle = g;
+    x.beginPath(); x.moveTo(c - bw, sy0); x.lineTo(c - bw * .25, by); x.lineTo(c + bw * .25, by); x.lineTo(c + bw, sy0); x.closePath(); x.fill();
+    for (const v of V) {             // vonken: elk pand dat de kern haalt, stijgt naar het brein
+      const yy = sy0 + (by - sy0) * v.f;
+      x.globalAlpha = .9 * (1 - v.f * .6); x.fillStyle = v.k >= 0 ? catKleur(v.k) : "#fff";
+      x.beginPath(); x.arc(c + v.dx * (1 - v.f), yy, 2.2, 0, TAU); x.fill();
+    }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+    // de kern: de werklijst, ademend, en een golf over de schijf als er een pand binnenkomt
+    const golf = (klok * .45) % 1;
+    x.strokeStyle = kl["--s3"]; x.globalAlpha = .55 * (1 - golf); x.lineWidth = 1.5;
+    x.beginPath(); x.ellipse(c, sy0, kr * (1 + golf * 3.2), kr * (1 + golf * 3.2) * PL, 0, 0, TAU); x.stroke();
+    g = x.createRadialGradient(c, sy0, kr * .2, c, sy0, kr * (2.8 + .4 * adem + flits));
+    g.addColorStop(0, `rgba(27,175,122,${.55 + .2 * flits})`); g.addColorStop(1, "rgba(27,175,122,0)");
+    x.globalAlpha = 1; x.fillStyle = g; x.beginPath(); x.arc(c, sy0, kr * (2.8 + .4 * adem + flits), 0, TAU); x.fill();
+    x.globalAlpha = act >= 0 && act !== I.werklijst ? .75 : 1;
+    g = x.createRadialGradient(c - kr * .35, sy0 - kr * .4, kr * .1, c, sy0, kr);
+    g.addColorStop(0, "#9af5d2"); g.addColorStop(.55, kl["--s3"]); g.addColorStop(1, "#0c6b4a");
+    x.fillStyle = g; x.beginPath(); x.arc(c, sy0, kr * (1 + .03 * M.sin(klok * 2.2) + .08 * flits), 0, TAU); x.fill();
+    x.globalAlpha = 1;
+    // het brein, met zenuwbanen van vaste knopen naar zijn hart en signalen die naar binnen lopen
+    const P = projecteer(bs);
+    hersenen(P, false);
+    const knopen = KNOOP.map(n => P[n]).filter(Boolean);
+    x.lineWidth = .8;
+    knopen.forEach((q, i) => {
+      const kk = q.cat >= 0 && (act < 0 || act >= I.a_e) ? catKleur(q.cat) : TEAL, o = q.z > -.2 ? .3 : .08;
+      x.strokeStyle = kk; x.globalAlpha = o; x.beginPath(); x.moveTo(c, by); x.lineTo(q.x, q.y); x.stroke();
+      const n = knopen[(i + 3) % knopen.length];
+      x.strokeStyle = TEAL; x.globalAlpha = q.z > -.2 || n.z > -.2 ? .16 : .05;
+      x.beginPath(); x.moveTo(q.x, q.y); x.lineTo(n.x, n.y); x.stroke();
+      x.fillStyle = kk;
+      for (let j = 0; j < 2; j++) {
+        const f = (klok * .5 + i * .13 + j * .5) % 1;
+        x.globalAlpha = .9 * (1 - f) * (q.z > -.2 ? 1 : .4);
+        x.beginPath(); x.arc(q.x + (c - q.x) * f, q.y + (by - q.y) * f, 2, 0, TAU); x.fill();
       }
     });
-    for (const s of S) {
-      const r = h * s.r;
-      x.globalAlpha = s.weg ? M.max(0, s.weg) * .35 : .85;
-      x.fillStyle = s.weg ? kl["--muted"] : (s.k ? kl[s.k] : "#fff");
-      x.beginPath(); x.arc(c + M.cos(s.h) * r, c + M.sin(s.h) * r, s.k ? 1.8 : 1.2, 0, 2 * M.PI); x.fill();
-    }
     x.globalAlpha = 1;
-    // de kern: de werklijst
-    const kr = h * KERN, gl = x.createRadialGradient(c, c, kr * .2, c, c, kr * 1.9);
-    gl.addColorStop(0, "rgba(27,175,122,.55)"); gl.addColorStop(1, "rgba(27,175,122,0)");
-    x.fillStyle = gl; x.beginPath(); x.arc(c, c, kr * 1.9, 0, 2 * M.PI); x.fill();
-    x.fillStyle = kl["--s3"]; x.globalAlpha = act >= 0 && act !== I.werklijst ? .6 : 1;
-    x.beginPath(); x.arc(c, c, kr * (1 + .03 * M.sin(klok * 2.2)), 0, 2 * M.PI); x.fill();
-    x.globalAlpha = 1; x.fillStyle = "#fff"; x.font = `750 ${M.max(11, M.round(kr * .3))}px system-ui,sans-serif`;
-    x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(BREIN.kern.label, c, c);
-    // de stapnummers op twaalf uur
-    x.font = "800 10px system-ui,sans-serif";
-    STAPPEN.forEach((st, i) => { if (i === I.werklijst) return; const y = c - h * R[i];
-      x.globalAlpha = act === i ? 1 : (act < 0 ? .85 : .35);
-      x.fillStyle = kl["--brand"]; x.beginPath(); x.arc(c, y, 8, 0, 2 * M.PI); x.fill();
-      x.fillStyle = act === i ? "#fff" : kl["--nav-label"]; x.fillText(String(i + 1), c, y + .5); });
+    g = x.createRadialGradient(c, by, 0, c, by, bs * .22);   // het hart van het brein
+    g.addColorStop(0, `rgba(191,243,238,${.35 + .15 * adem + .2 * flits})`); g.addColorStop(1, "rgba(79,209,197,0)");
+    x.fillStyle = g; x.beginPath(); x.arc(c, by, bs * .22, 0, TAU); x.fill();
+    hersenen(P, true);
+    // scanlijn over het brein
+    x.save(); x.beginPath(); x.ellipse(c, by, bs * .85, bs * .62, 0, 0, TAU); x.clip();
+    const sy = by + M.sin(klok * .9) * bs * .55;
+    g = x.createLinearGradient(0, sy - 16, 0, sy + 16);
+    g.addColorStop(0, "rgba(79,209,197,0)"); g.addColorStop(.5, "rgba(79,209,197,.13)"); g.addColorStop(1, "rgba(79,209,197,0)");
+    x.fillStyle = g; x.fillRect(0, sy - 16, W, 32); x.restore();
+    // een baan om het brein met een satelliet, zoals bij de agents
+    x.save(); x.translate(c, by); x.rotate(-.32);
+    x.strokeStyle = kl["--s4"]; x.globalAlpha = .25; x.lineWidth = 1; x.beginPath(); x.ellipse(0, 0, bs * .95, bs * .2, 0, 0, TAU); x.stroke();
+    const sa = klok * .7, sx = bs * .95 * M.cos(sa), sz = bs * .2 * M.sin(sa);
+    x.globalAlpha = M.sin(sa) > 0 ? 1 : .3; x.fillStyle = kl["--s4"]; x.beginPath(); x.arc(sx, sz, 3.2, 0, TAU); x.fill();
+    x.restore(); x.globalAlpha = 1;
+    banen(true); stippen(true);
+    // het label van de kern, leesbaar boven alles
+    x.font = `750 ${M.max(12, M.round(kr * .62))}px system-ui,sans-serif`; x.textAlign = "center"; x.textBaseline = "middle";
+    x.shadowColor = "rgba(0,0,0,.7)"; x.shadowBlur = 8; x.fillStyle = "#fff";
+    x.fillText(BREIN.kern.label, c, sy0 + kr + M.max(12, kr * .7)); x.shadowBlur = 0;
+    // de stapnummers, links op hun baan; smal is daar geen ruimte voor allemaal, dan alleen dat van de open stap
+    x.font = "800 10px " + MONO;
+    const smal = h * (R[I.register] - R[I.loting]) < 20;
+    STAPPEN.forEach((st, i) => {
+      if (i === I.werklijst || (smal && i !== act)) return;
+      const bx = c - h * R[i];
+      x.globalAlpha = act === i ? 1 : (act < 0 ? .9 : .4);
+      x.fillStyle = kl["--brand"]; x.beginPath(); x.arc(bx, sy0, 9, 0, TAU); x.fill();
+      x.strokeStyle = act === i ? TEAL : "rgba(255,255,255,.25)"; x.lineWidth = 1.2; x.stroke();
+      x.fillStyle = act === i ? "#fff" : kl["--nav-label"]; x.fillText(String(i + 1), bx, sy0 + .5);
+    });
+    x.globalAlpha = 1;
+    hud(adem);
+  }
+
+  // Het HUD: hoeken en vier regels, alles uit BREIN.
+  function hud(adem) {
+    const m = 8, L = 16;
+    x.strokeStyle = kl["--s4"]; x.globalAlpha = .6; x.lineWidth = 1.5;
+    [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]].forEach(([px, py, sx, sy]) => {
+      x.beginPath(); x.moveTo(px, py + L * sy); x.lineTo(px, py); x.lineTo(px + L * sx, py); x.stroke(); });
+    x.globalAlpha = 1; x.font = "600 10.5px " + MONO; x.textBaseline = "alphabetic";
+    const i = act >= 0 ? act : hover, st = i >= 0 ? STAPPEN[i] : null;
+    x.fillStyle = TEAL; x.globalAlpha = .45 + .55 * adem; x.beginPath(); x.arc(m + 14, m + 17, 3, 0, TAU); x.fill(); x.globalAlpha = 1;
+    x.textAlign = "left";
+    x.fillText((st ? `${i + 1} · ${st.naam}` : BREIN.hud).toUpperCase(), m + 24, m + 21);
+    x.fillStyle = "#c9d3e1"; x.textAlign = "right";
+    const tal = st && st.getal ? st.getal : STAPPEN[0].getal;
+    if (tal) x.fillText(tal, W - m - 10, m + 21);
+    if (SPLIT) x.fillText(`${BREIN.kern.label} · ${(SPLIT[0] + SPLIT[1]).toLocaleString("nl-NL")}`.toUpperCase(), W - m - 10, H - m - 10);
+    x.textAlign = "left";
+    let lx = m + 10;
+    CATS.forEach((k, j) => {
+      x.globalAlpha = catAan < 0 || catAan === j ? 1 : .35;
+      x.fillStyle = catKleur(j); x.fillRect(lx, H - m - 18, 8, 8);
+      x.fillStyle = "#c9d3e1"; x.fillText(k.k, lx + 12, H - m - 10); lx += 30;
+    });
     x.globalAlpha = 1;
   }
+
   const loopt = () => !rm.matches && zicht && !D.hidden && !stil;
   function beeld(ts) { raf = 0; if (!loopt()) return; const dt = last ? M.min(.05, (ts - last) / 1000) : 1 / 60; last = ts; stap(dt); teken(); raf = requestAnimationFrame(beeld); }
   function start() { if (!raf && loopt()) { last = 0; raf = requestAnimationFrame(beeld); } else teken(); }
+  const zetLicht = () => { if (!loopt()) licht = act >= 0 ? LICHT[act] : (hover >= 0 ? LICHT[hover] : RUST); };
 
-  // De route: één stap tegelijk open; zijn ring licht op.
+  // De route: één stap tegelijk open; zijn baan licht op, en het brein licht op naar wat die stap doorlaat.
   const items = [...D.querySelectorAll("#route > li")];
   function zet(i) {
     items.forEach((li, j) => { const open = j === i;
       li.querySelector(".stap").setAttribute("aria-expanded", String(open));
       li.querySelector(".regel").hidden = !open; li.classList.toggle("actief", open); });
-    act = i; teken();
+    act = i; vaart = 2.5; zetLicht(); teken();
   }
   items.forEach((li, i) => {
     li.querySelector(".stap").addEventListener("click", () => zet(act === i ? -1 : i));
-    li.addEventListener("pointerenter", () => { hover = i; if (act < 0) teken(); });
-    li.addEventListener("pointerleave", () => { hover = -1; if (act < 0) teken(); });
-    li.addEventListener("focusin", () => { hover = i; if (act < 0) teken(); });
-    li.addEventListener("focusout", () => { hover = -1; if (act < 0) teken(); });
+    li.addEventListener("pointerenter", () => { hover = i; zetLicht(); if (act < 0) teken(); });
+    li.addEventListener("pointerleave", () => { hover = -1; zetLicht(); if (act < 0) teken(); });
+    li.addEventListener("focusin", () => { hover = i; zetLicht(); if (act < 0) teken(); });
+    li.addEventListener("focusout", () => { hover = -1; zetLicht(); if (act < 0) teken(); });
   });
   D.addEventListener("keydown", e => {
     if (e.key !== "Escape" || act < 0) return;
     const b = items[act].querySelector(".stap"); zet(-1); b.focus();
   });
 
-  // Wijs een ring aan: de tip noemt de stap en het getal.
+  // Wijs een baan aan: de tip noemt de stap en het getal; op A–E licht die categorie op, ook in het brein.
   const tip = D.getElementById("tip");
   cv.addEventListener("pointermove", e => {
-    const b = cv.getBoundingClientRect(), dx = e.clientX - b.left - c, dy = e.clientY - b.top - c, d = M.hypot(dx, dy) / (c * .96);
-    let i = -1, best = .05;
-    R.forEach((q, j) => { if (j !== I.vbo && M.abs(q - d) < best) { best = M.abs(q - d); i = j; } });
-    if (d < KERN) i = I.werklijst; else if (d > .86 && d < 1.02) i = I.vbo;
-    if (i < 0) { tip.hidden = true; return; }
+    const b = cv.getBoundingClientRect(), dx = e.clientX - b.left - c, dy = e.clientY - b.top - sy0;
+    const d = M.hypot(dx, dy / PL) / h, kd = M.hypot(dx, dy);
+    let i = -1, best = .045;
+    R.forEach((q, j) => { if (j !== I.vbo && j !== I.werklijst && M.abs(q - d) < best) { best = M.abs(q - d); i = j; } });
+    if (kd < M.max(18, h * KERN * .6)) i = I.werklijst; else if (i < 0 && d > .84 && d < 1.02) i = I.vbo;
+    const oud = catAan; catAan = -1;
+    if (i < 0) { tip.hidden = true; if (oud >= 0) teken(); return; }
     let t = STAPPEN[i].tip;
-    if (i === I.a_e) { const j = CATS.findIndex((k, n) => inBoog(M.atan2(dy, dx), catHoek[n])); if (j >= 0) t = CATS[j].tip; }
+    if (i === I.a_e) { const j = CATS.findIndex((k, n) => inBoog(M.atan2(dy / PL, dx), catHoek[n])); if (j >= 0) { t = CATS[j].tip; catAan = j; } }
     if (i === I.werklijst) t = BREIN.kern.tip;
+    if (catAan !== oud) teken();
     tip.textContent = t; tip.hidden = false; tip.style.left = e.clientX + 12 + "px"; tip.style.top = e.clientY + 12 + "px";
   });
-  cv.addEventListener("pointerleave", () => { tip.hidden = true; });
+  cv.addEventListener("pointerleave", () => { tip.hidden = true; if (catAan >= 0) { catAan = -1; teken(); } });
+  cv.addEventListener("click", () => { vaart = 4.5; start(); });
 
   const knop = D.getElementById("stil"), K = BREIN.knop;
   knop.addEventListener("click", () => {
