@@ -172,7 +172,8 @@ class AchterDeBewaker(unittest.TestCase):
 
         self.log = []
         self.bewaker = betaald.Bewaker(
-            {"KADASTER_KOOPSOM_KEY": SLEUTEL, "VASTGOED_GROOTBOEK": str(self.grootboek)},
+            {"KADASTER_KOOPSOM_KEY": SLEUTEL, "VASTGOED_GROOTBOEK": str(self.grootboek),
+             "VASTGOED_WEEKLIMIET_CENT": "200"},  # de oude grens, zodat de vijfde wordt geweigerd
             Path(__file__).resolve().parent.parent / "config.yaml", root / "output", Path(__file__).parent,
             lambda: 1_763_283_600.0,  # een vaste tijd: één week
             bronnen={"kadaster_koopsom": betaald.Bron(koopsom.aantal_bevragingen, zoek_bron)},
@@ -249,7 +250,7 @@ class KnopOpHetDashboard(unittest.TestCase):
         import build_dashboard
         t = build_dashboard.KADASTER_TEKST
         for sleutel in ("gevonden", "geen", "sleutel_geweigerd", "limiet_kadaster", "fout", "geenAdres",
-                        "geenServer", "opgehaald", "hoofdadres"):
+                        "geenServer", "opgezocht", "opnieuw", "hoofdadres"):
             self.assertTrue(t.get(sleutel), sleutel)
         self.assertIn("hoofdadres", t["hoofdadres"])  # nooit te lezen als de verkoop van het hele gebouw
         tekst = " ".join(t.values()).lower()

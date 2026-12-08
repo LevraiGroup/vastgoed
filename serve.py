@@ -17,11 +17,11 @@ Ontbreekt een van de eerste drie, is de sleutel korter dan 32 tekens of is het w
 leeg na het weghalen van spaties, dan lukt geen enkele inlog en blijft het dashboard dicht.
 
 Betaalde opzoekingen (VA-54) gaan alleen via POST /api/opzoeken, met een geldige sessie, en
-altijd door de bewaker in betaald.py (plafond 200 cent per ISO-week, prijzen in config.yaml):
+altijd door de bewaker in betaald.py (plafond 1500 cent per ISO-week, prijzen in config.yaml):
 
     VASTGOED_GROOTBOEK        pad naar het weekgrootboek (JSON) op blijvende opslag; zonder
                               dit pad wordt elke betaalde opzoeking geweigerd
-    VASTGOED_WEEKLIMIET_CENT  lager plafond in centen (standaard en maximaal 200)
+    VASTGOED_WEEKLIMIET_CENT  lager plafond in centen (standaard en maximaal 1500)
     KVK_API_KEY, KADASTER_KOOPSOM_KEY, KADASTER_EIGENAAR_KEY   sleutels; welke variabele bij welke bron hoort, staat
                               in config.yaml (betaalde_bronnen.*.sleutel_variabele)
 Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /api/panden, alleen
@@ -68,6 +68,7 @@ OUTPUT = BASIS / "output"
 PAD_OPZOEKEN = "/api/opzoeken"
 PAD_PANDEN = "/api/panden"
 PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
+PAD_OPGEZOCHT = "/api/opgezocht"  # bewaarde antwoorden van één pand (VA-84, Ayman 12-08); GET, kost nooit iets
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
 STANDAARD_POORT = 8000
@@ -561,6 +562,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._panden_lezen(kop_alleen)
         if pad == PAD_LEADS:
             return self._leads_lezen(kop_alleen)
+        if pad == PAD_OPGEZOCHT:
+            return self._opgezocht(kop_alleen)
         if pad == "/login":
             if self._ingelogd():
                 return self._doorsturen("/")
@@ -637,13 +640,31 @@ class Handler(SimpleHTTPRequestHandler):
             verzoek = json.loads(self.rfile.read(lengte).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             verzoek = None
-        if (not isinstance(verzoek, dict) or set(verzoek) != {"bron", "bag_pand_id"}
+        if (not isinstance(verzoek, dict) or not {"bron", "bag_pand_id"} <= set(verzoek) <= {"bron", "bag_pand_id", "opnieuw"}
+                or not isinstance(verzoek.get("opnieuw", False), bool)
                 or not isinstance(verzoek["bron"], str) or not isinstance(verzoek["bag_pand_id"], str)
                 or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", verzoek["bron"])
                 or not re.fullmatch(r"[0-9]{16}", verzoek["bag_pand_id"])):
             return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": ONGELDIG_VERZOEK, "kosten_cent": 0})
-        status, antwoord = self.bewaker.zoek(verzoek["bron"], verzoek["bag_pand_id"])
+        status, antwoord = self.bewaker.zoek(verzoek["bron"], verzoek["bag_pand_id"],
+                                             opnieuw=verzoek.get("opnieuw", False))
         self._stuur_json(status, antwoord)
+
+    def _opgezocht(self, kop_alleen: bool):
+        """De bewaarde antwoorden van één pand (VA-84): ?bag_pand_id=<16 cijfers>. Nooit een call, nooit kosten."""
+        if not self._ingelogd():
+            return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": NIET_INGELOGD}, kop_alleen)
+        ids = parse_qs(urlsplit(self.path).query).get("bag_pand_id", [])
+        if len(ids) != 1 or not re.fullmatch(r"[0-9]{16}", ids[0]):
+            return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": ONGELDIG_VERZOEK}, kop_alleen)
+        if self.bewaker.antwoorden.pad is None:
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "geen opslag"}, kop_alleen)
+        try:
+            antwoorden = self.bewaker.opgeslagen(ids[0])
+        except Exception as fout:  # noqa: BLE001 - onleesbaar: zeggen, niet raden (geen inhoud in het log)
+            print(f"LET OP: bewaarde antwoorden niet te lezen ({type(fout).__name__})", flush=True)
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "opslag onleesbaar"}, kop_alleen)
+        self._stuur_json(HTTPStatus.OK, {"antwoorden": antwoorden}, kop_alleen)
 
     # ---------------------------------------------------------------- bewaarde panden
     def _panden_lezen(self, kop_alleen: bool):

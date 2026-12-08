@@ -21,9 +21,14 @@ PDOK_ADRES = json.dumps({"response": {"docs": [
     {"postcode": "2611HM", "huisnummer": 1, "centroide_ll": "POINT(4.35729052 52.01157878)"}]}}).encode()
 PDOK_PERCEEL = json.dumps({"response": {"docs": [{"kadastrale_gemeentenaam": "Delft", "kadastrale_sectie": "C",
                                                   "perceelnummer": 3521, "afstand": 0.0}]}}).encode()
-PRODUCTEN = json.dumps([{"code": "IVK-UITGEBREID", "naam": "Uitgebreide informatie", "prijs": 2.96},
+PRODUCTEN = json.dumps([{"code": "IVK-UITGEBREID", "naam": "Uitgebreide informatie", "prijs": 4.50},
+                        {"code": "IVK-RECHTEN", "naam": "Rechten", "prijs": 2.96},
                         {"code": "IVK-EIGENDOM", "naam": "Eigendom", "prijs": 0.24}]).encode()
-PERCEEL = json.dumps({"kadastraalObjectId": "1", "rechthebbenden": [
+PERCEEL = json.dumps({"kadastraalObjectId": "1", "grootte": 1234, "opmerking": "Verzonnen opmerking",
+                      "kadastraleAanduiding": {"kadastraleGemeente": "Delft", "sectie": "C", "perceelnummer": 3521},
+                      "perceelAdressen": [{"straat": "Hippolytusbuurt", "huisnummer": 1, "postcode": "2611HM",
+                                           "stad": "Delft"}],
+                      "rechthebbenden": [
     {"rechtsvorm": "Eigendom (recht van)", "aandeelTeller": 1, "aandeelNoemer": 2, "voornamen": "Jan Pieter",
      "voorvoegselsAchternaam": "de", "achternaam": "Fictief",
      "adresgegevens": {"straat": "Verzonnenlaan", "huisnummer": 7, "huisletter": "b", "postcode": "1234AB",
@@ -72,18 +77,21 @@ class Gevonden(unittest.TestCase):
         r = zoek(n)
         self.assertEqual(r["status"], eigenaar.GEVONDEN)
         self.assertEqual(r["perceel"], "Delft C 3521")
-        self.assertEqual(r["product"], "Eigendom")
+        self.assertEqual(r["product"], "Rechten")
         self.assertTrue(r["geleverd"])
         self.assertEqual(r["eigenaren"], [
             {"naam": "Jan Pieter de Fictief", "soort": "persoon", "recht": "Eigendom (recht van)", "aandeel": "1/2",
-             "adres": "Verzonnenlaan 7b, 1234AB Nergensdorp"},
+             "aandeel_breuk": "½", "adres": "Verzonnenlaan 7b, 1234AB Nergensdorp"},
             {"naam": "Voorbeeld Vastgoed B.V.", "soort": "organisatie", "recht": "Eigendom (recht van)",
-             "aandeel": "1/2", "adres": "Postbus 99, 9999ZZ Ergens"}])
+             "aandeel": "1/2", "aandeel_breuk": "½", "adres": "Postbus 99, 9999ZZ Ergens"}])
+        self.assertEqual(r["perceelinfo"], {"aanduiding": "Delft C 3521", "object_id": "1", "grootte_m2": 1234,
+                                            "adressen": ["Hippolytusbuurt 1, 2611HM Delft"],
+                                            "opmerking": "Verzonnen opmerking"})
         (url, koppen, body), = kopen(n)
         self.assertTrue(url.endswith("/api/percelen/v1/koopPerceelInformatieViaAanduiding"))
         self.assertEqual(json.loads(body), {"kadastraleAanduiding": {"kadastraleGemeente": "Delft", "sectie": "C",
                                                                      "perceelnummer": 3521},
-                                            "productCode": "IVK-EIGENDOM"})
+                                            "productCode": "IVK-RECHTEN"})
         self.assertEqual(koppen["X-API-KEY"], SLEUTEL)
         for url, koppen, _ in n.aanroepen:
             self.assertNotIn(SLEUTEL, url)
@@ -127,8 +135,9 @@ class NietsGekocht(unittest.TestCase):
         self.assertNiets(nep(producten=(200, b"geen json")), "productlijst niet")
 
     def test_alleen_duurdere_producten(self):
-        duur = json.dumps([{"code": "IVK-UITGEBREID", "naam": "Uitgebreid", "prijs": 2.96}]).encode()
-        self.assertNiets(nep(producten=(200, duur)), "€ 0,24 of minder")
+        duur = json.dumps([{"code": "IVK-UITGEBREID", "naam": "Uitgebreid", "prijs": 4.50},
+                           {"code": "IVK-RECHTEN", "naam": "Rechten", "prijs": 2.97}]).encode()
+        self.assertNiets(nep(producten=(200, duur)), "€ 2,96 of minder")
 
     def test_geen_hoofdadres(self):
         self.assertNiets(nep(), "PDOK kent", pand={"bag_pand_id": "1", "hoofdadres": "Ergens zonder nummer"})
@@ -144,14 +153,52 @@ class KiesProduct(unittest.TestCase):
     LIJST = [{"code": "A", "naam": "a", "prijs": 0.24}, {"code": "B", "naam": "b", "prijs": 0.10},
              {"code": "C", "naam": "c", "prijs": 2.96}, {"code": "D", "prijs": True}, "rommel"]
 
-    def test_goedkoopste_binnen_prijs(self):
-        self.assertEqual(eigenaar.kies_product(self.LIJST, 24, "")["code"], "B")
+    def test_zonder_rechten_het_duurste_binnen_prijs(self):
+        self.assertEqual(eigenaar.kies_product(self.LIJST, 24, "")["code"], "A")
+        self.assertEqual(eigenaar.kies_product(self.LIJST, 296, "")["code"], "C")
+        self.assertEqual(eigenaar.kies_product(self.LIJST, 295, "")["code"], "A")
+
+    def test_rechten_op_naam_ook_als_er_een_duurder_binnen_prijs_is(self):
+        lijst = [{"code": "IVK-EIGENDOM", "naam": "Eigendom", "prijs": 0.24},
+                 {"code": "IVK-RECHTEN", "naam": "Rechten", "prijs": 2.96},
+                 {"code": "IVK-UITGEBREID", "naam": "Uitgebreide informatie", "prijs": 4.50},
+                 {"code": "IVK-X", "naam": "Iets anders", "prijs": 2.99}]
+        self.assertEqual(eigenaar.kies_product(lijst, 300, "")["code"], "IVK-RECHTEN")
+        self.assertEqual(eigenaar.kies_product(lijst, 296, "")["code"], "IVK-RECHTEN")
+        self.assertEqual(eigenaar.kies_product(lijst, 295, "")["code"], "IVK-EIGENDOM")  # nooit duurder
 
     def test_ingestelde_code_maar_nooit_duurder(self):
         self.assertEqual(eigenaar.kies_product(self.LIJST, 24, "A")["code"], "A")
         self.assertIsNone(eigenaar.kies_product(self.LIJST, 24, "C"))
         self.assertIsNone(eigenaar.kies_product(self.LIJST, 24, "X"))
         self.assertIsNone(eigenaar.kies_product(None, 24, ""))
+
+
+class AlleVelden(unittest.TestCase):
+    """Ayman 12-08: alles wat Rechten (PlotInformation) geeft, komt op de pagina; niets verzonnen."""
+
+    def test_aandeel_als_breuk_en_zonder_aandeel(self):
+        e = eigenaar.lees_eigenaren([{"achternaam": "A", "aandeelTeller": 3, "aandeelNoemer": 7},
+                                     {"achternaam": "B", "aandeelTeller": 1, "aandeelNoemer": 1},
+                                     {"achternaam": "C", "aandeelTeller": True, "aandeelNoemer": 2},
+                                     {"achternaam": "D"}])
+        self.assertEqual([(x["aandeel"], x["aandeel_breuk"]) for x in e],
+                         [("3/7", "3/7"), ("1/1", "geheel"), ("", ""), ("", "")])
+
+    def test_perceel_zonder_velden(self):
+        self.assertEqual(eigenaar.lees_perceel({}), {"aanduiding": "", "object_id": "", "grootte_m2": None,
+                                                     "adressen": [], "opmerking": ""})
+
+    def test_pagina_toont_elk_veld(self):
+        import build_dashboard
+        tekst = build_dashboard.eigenaar_blok()["tekst"]
+        for sleutel in ("objectId", "grootte", "perceelAdressen", "opmerking", "nietGeleverd", "aandeel", "adres"):
+            self.assertIn(sleutel, tekst)
+        bron = (Path(__file__).resolve().parent.parent / "build_dashboard.py").read_text(encoding="utf-8")
+        for veld in ("pi.object_id", "pi.grootte_m2", "pi.adressen", "pi.opmerking", "e.aandeel_breuk", "e.adres",
+                     "e.recht", "e.naam"):
+            self.assertIn(veld, bron)
+        self.assertEqual(build_dashboard.eigenaar_blok()["prijs"], 296)
 
 
 class NaDeAankoop(unittest.TestCase):
@@ -176,8 +223,54 @@ class NaDeAankoop(unittest.TestCase):
         self.assertEqual(len(kopen(n)), 1)
 
 
+class DeRedenTelt(unittest.TestCase):
+    """Live 12-08: de pagina zei alleen "geen bruikbaar antwoord". Nu staan status en Kadaster's titel erin."""
+
+    def test_400_met_titel(self):
+        body = json.dumps({"status": 400, "title": "Het bestelde product is niet bekend"}).encode()
+        r = zoek(nep(koop=(400, body)))
+        self.assertEqual(r["status"], eigenaar.FOUT)
+        self.assertEqual(r["fout"], "Kadaster antwoordde met HTTP 400: Het bestelde product is niet bekend")
+
+    def test_500_zonder_body_en_403_met_titel(self):
+        self.assertEqual(zoek(nep(koop=(500, b"")))["fout"], "Kadaster antwoordde met HTTP 500")
+        body = json.dumps({"title": "Forbidden", "detail": "Perceel is overgegaan in appartementsrechten"}).encode()
+        r = zoek(nep(koop=(403, body)))
+        self.assertEqual(r["status"], eigenaar.APPARTEMENT)
+        self.assertIn("HTTP 403: Forbidden - Perceel is overgegaan in appartementsrechten", r["fout"])
+
+    def test_bom_is_geen_onleesbaar_antwoord(self):
+        r = zoek(nep(koop=(200, b"\xef\xbb\xbf" + PERCEEL)))
+        self.assertEqual(r["status"], eigenaar.GEVONDEN)
+
+    def test_onleesbaar_zegt_waarom(self):
+        r = zoek(nep(koop=(200, b"<html>")))
+        self.assertEqual(r["status"], eigenaar.FOUT)
+        self.assertIn("JSONDecodeError", r["fout"])
+
+    def test_betaalde_call_krijgt_ruimere_timeout(self):
+        gezien = []
+        n = nep()
+        oud = n.__call__
+
+        def http(url, koppen, timeout, body=None):
+            gezien.append((url, timeout))
+            return oud(url, koppen, timeout, body)
+        eigenaar.zoek_voor_bewaker(PAND, SLEUTEL, omgeving={}, http=http)
+        self.assertEqual([t for u, t in gezien if "koopPerceel" in u], [eigenaar.TIMEOUT_KOOP])
+
+    def test_pagina_toont_de_reden(self):
+        import build_dashboard
+        for blok in (build_dashboard.eigenaar_blok(), build_dashboard.kadaster_blok()):
+            self.assertIn("{reden}", blok["tekst"]["fout"])
+            self.assertNotIn("Probeer het later opnieuw", blok["tekst"]["fout"])
+        bron = (Path(__file__).resolve().parent.parent / "build_dashboard.py").read_text(encoding="utf-8")
+        self.assertIn('zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel, reden: r.fout || "onbekend"})', bron)
+        self.assertIn('zet(KAD_T[st] || KAD_T.fout, {reden: r.fout || "onbekend"})', bron)
+
+
 class AchterDeBewaker(unittest.TestCase):
-    """Via betaald.Bewaker: 24 cent gereserveerd, vrijgegeven als niets is gekocht, geen naam in het grootboek."""
+    """Via betaald.Bewaker: 296 cent gereserveerd, vrijgegeven als niets is gekocht, geen naam in het grootboek."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -201,20 +294,33 @@ class AchterDeBewaker(unittest.TestCase):
         return betaald.Bewaker(omg, basis / "config.yaml", Path(self.tmp.name) / "output", Path(self.tmp.name) / "app",
                                klok=lambda: 1796630400.0, bronnen={"kadaster_eigenaar": bron}, log=self.logs.append)
 
-    def test_gekocht_24_cent_en_geen_naam_in_grootboek_of_log(self):
+    def test_gekocht_296_cent_en_geen_naam_of_adres_in_grootboek_of_log(self):
         b = self.bewaker(nep())
         status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])
         self.assertEqual(status, 200)
-        self.assertEqual(antwoord["kosten_cent"], 24)
+        self.assertEqual(antwoord["kosten_cent"], 296)
         self.assertEqual(antwoord["resultaat"]["eigenaren"][0]["naam"], "Jan Pieter de Fictief")
         boek = self.boek.read_text(encoding="utf-8")
         log = "\n".join(self.logs)
-        for geheim in ("Fictief", "Voorbeeld Vastgoed", "Verzonnenlaan", SLEUTEL):
+        for geheim in ("Fictief", "Voorbeeld Vastgoed", "Verzonnenlaan", "Nergensdorp", "Postbus 99",
+                       "Verzonnen opmerking", SLEUTEL):
             self.assertNotIn(geheim, boek)
             self.assertNotIn(geheim, log)
         self.assertEqual(json.loads(boek)["weken"]["2026-W50"][0]["geleverd"], True)
-        status, nog = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])  # deze week nog eens: gratis
+        bewaard = (self.boek.parent / betaald.ANTWOORDEN_BESTAND).read_text(encoding="utf-8")
+        self.assertIn("Fictief", bewaard)  # Ayman 12-08: bewaard op het volume, naast het grootboek
+        status, nog = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])  # nog eens: gratis, uit het bestand
         self.assertEqual((status, nog["kosten_cent"], nog.get("onthouden")), (200, 0, True))
+
+    def test_mislukte_call_geeft_een_logregel_zonder_sleutel_of_naam(self):
+        body = json.dumps({"title": "Het bestelde product is niet bekend"}).encode()
+        b = self.bewaker(nep(koop=(400, body)))
+        status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])
+        self.assertEqual((status, antwoord["resultaat"]["status"]), (200, eigenaar.FOUT))
+        regels = [r for r in self.logs if r.startswith("BETAALD mislukt:")]
+        self.assertEqual(regels, [f"BETAALD mislukt: kadaster_eigenaar {PAND['bag_pand_id']}: "
+                                  "Kadaster antwoordde met HTTP 400: Het bestelde product is niet bekend"])
+        self.assertNotIn(SLEUTEL, "\n".join(self.logs))
 
     def test_niets_gekocht_is_vrijgegeven_met_eigen_melding(self):
         b = self.bewaker(nep(reverse=(200, b'{"response": {"docs": []}}')))
@@ -223,13 +329,11 @@ class AchterDeBewaker(unittest.TestCase):
         self.assertIn("geen perceel", antwoord["fout"])
         self.assertEqual(json.loads(self.boek.read_text(encoding="utf-8"))["weken"].get("2026-W50", []), [])
 
-    def test_de_negende_van_de_week_wordt_geweigerd(self):
+    def test_de_zesde_van_de_week_wordt_geweigerd(self):
         b = self.bewaker(nep())
-        for i in range(8):
-            b._onthouden.clear()
-            self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])[0], 200, i)
-        b._onthouden.clear()
-        status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])
+        for i in range(5):  # 5 x 296 = 1480 <= 1500 (Ayman 12-08); 6 x 296 = 1776
+            self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)[0], 200, i)
+        status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)
         self.assertEqual(status, 429)
         self.assertEqual(antwoord["fout"], betaald.WEEKLIMIET)
 
@@ -237,9 +341,9 @@ class AchterDeBewaker(unittest.TestCase):
 class Gekoppeld(unittest.TestCase):
     def test_in_config_en_in_de_bewaker(self):
         prijzen, afgekeurd, melding = betaald.lees_config(Path(__file__).resolve().parent.parent / "config.yaml")
-        self.assertEqual(prijzen["kadaster_eigenaar"], betaald.Prijs("Kadaster eigenaar", 24, "KADASTER_EIGENAAR_KEY"))
+        self.assertEqual(prijzen["kadaster_eigenaar"], betaald.Prijs("Kadaster eigenaar", 296, "KADASTER_EIGENAAR_KEY"))
         self.assertIn("kadaster_eigenaar", betaald.GEKOPPELD)
-        self.assertEqual(eigenaar.lees_productinstelling(), (24, ""))
+        self.assertEqual(eigenaar.lees_productinstelling(), (296, ""))
 
 
 if __name__ == "__main__":
