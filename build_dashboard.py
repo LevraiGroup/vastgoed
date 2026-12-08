@@ -3397,7 +3397,7 @@ const PAND_TEKST = {
   maps: "Open in Google Maps", sv: "Open in Street View", bag: "Open in BAG-viewer",
   open: "Open pand", openLabel: a => `Open pand: alle gegevens van ${a}`,
 };
-/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €2 per
+/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €15 per
    week en weigert vóór de call als het niet past. Een uitkomst blijft in deze pagina staan, zodat het venster
    opnieuw openen niets opnieuw vraagt. */
 const KVK = PAYLOAD.kvk || {}, KVK_T = KVK.tekst || {}, KVK_UIT = new Map();
@@ -3423,7 +3423,7 @@ function kvkUitkomst(uit, j, ok) {
       if (a.onvolledig) uit.appendChild(maak("p", null, `KVK noemt er ${n}; hier staan de eerste ${a.vestigingen.length}.`));
     });
   }
-  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €2 op is
+  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €15 op is
   // (die komt als j.fout van betaald.py, hierboven).
 }
 function kvkSectie(d) {
@@ -3467,7 +3467,8 @@ function kadUitkomst(uit, j, ok) {
   } else if (st === "geen") {
     uit.appendChild(maak("p", "kvk-adres", zet(KAD_T.geen, {adres: r.adres})));
   } else {
-    uit.appendChild(maak("p", "kvk-fout", KAD_T[st] || KAD_T.fout));
+    uit.appendChild(maak("p", "kvk-fout", zet(KAD_T[st] || KAD_T.fout, {reden: r.fout || "onbekend"})));
+    if (r.fout && st !== "fout") uit.appendChild(maak("p", "kvk-stand", zet(KAD_T.reden, {reden: r.fout})));
   }
   if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(KAD_T.opgehaald, {datum: datumNL(r.opgehaald)})));
 }
@@ -3511,17 +3512,25 @@ function eigUitkomst(uit, j, ok) {
     (r.eigenaren || []).forEach(e => {
       const li = maak("li");
       li.appendChild(maak("b", null, e.naam));
-      const bij = [e.recht, e.aandeel ? zet(EIG_T.aandeel, {aandeel: e.aandeel}) : ""].filter(Boolean).join(" · ");
+      const bij = [e.recht, e.aandeel ? zet(EIG_T.aandeel, {aandeel: e.aandeel_breuk || e.aandeel}) : ""].filter(Boolean).join(" · ");
       if (bij) li.appendChild(maak("span", "eig-recht", " · " + bij));
       if (e.adres) li.appendChild(maak("span", "eig-adres", zet(EIG_T.adres, {adres: e.adres})));
       lijst.appendChild(li);
     });
     uit.appendChild(lijst);
-    uit.appendChild(maak("p", null, zet(EIG_T.perceel, {perceel: r.perceel, adres: r.adres})));
+    // Ayman 12-08: alles wat Kadaster's antwoord (Rechten) geeft, niets weggelaten
+    const pi = r.perceelinfo || {};
+    uit.appendChild(maak("p", null, zet(EIG_T.perceel, {perceel: pi.aanduiding || r.perceel, adres: r.adres})));
+    if (pi.object_id) uit.appendChild(maak("p", "eig-recht", zet(EIG_T.objectId, {id: pi.object_id})));
+    if (pi.grootte_m2) uit.appendChild(maak("p", null, zet(EIG_T.grootte, {m2: pi.grootte_m2.toLocaleString("nl-NL")})));
+    if ((pi.adressen || []).length) uit.appendChild(maak("p", null, zet(EIG_T.perceelAdressen, {adressen: pi.adressen.join("; ")})));
+    if (pi.opmerking) uit.appendChild(maak("p", null, zet(EIG_T.opmerking, {opmerking: pi.opmerking})));
+    uit.appendChild(maak("p", "kvk-stand", EIG_T.nietGeleverd));
   } else if (st === "geen") {
     uit.appendChild(maak("p", "kvk-adres", zet(EIG_T.geen, {perceel: r.perceel})));
   } else {
-    uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel})));
+    uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel, reden: r.fout || "onbekend"})));
+    if (r.fout && st !== "fout") uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.reden, {reden: r.fout})));
   }
   if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.opgehaald, {datum: datumNL(r.opgehaald)})));
 }
@@ -6431,7 +6440,7 @@ def zonder_css_uitleg(t: str) -> str:
 
 # VA-56: de KVK-knop in het pandvenster. Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er
 # een bevraging uit". De prijs komt uit config.yaml (betaalde_bronnen.kvk), net als in betaald.py; het
-# weekplafond van 200 cent staat in betaald.py. Concept van Rex; Lumi mag herschrijven.
+# weekplafond van 1500 cent staat in betaald.py. Concept van Rex; Lumi mag herschrijven.
 KVK_TEKST = {
     "kop": "KVK: welke bedrijven zitten hier",
     "uitleg": "Een klik vraagt KVK op voor elk adres van dit pand.",  # Ayman 11-19: zin over kosten weg
@@ -6446,7 +6455,7 @@ KVK_TEKST = {
 
 
 # VA-83: de Kadaster-knop. Concept van Rex, naar VA-56; Lumi mag herschrijven. Ayman 11-19 (bij KVK): geen
-# kosten- of budgetregel na een opzoeking; alleen de fout van betaald.py als de €2 op is.
+# kosten- of budgetregel na een opzoeking; alleen de fout van betaald.py als de €15 op is.
 KADASTER_TEKST = {
     "kop": "Kadaster: wanneer is het hoofdadres voor het laatst verkocht",
     "uitleg": "Een klik vraagt Kadaster de laatste verkoopdatum van het hoofdadres van dit pand.",
@@ -6463,7 +6472,8 @@ KADASTER_TEKST = {
                          "worden gecontroleerd.",
     "limiet_kadaster": "Het tegoed bij Kadaster zelf is op. Er kan weer worden opgezocht als het in Mijn "
                        "Kadaster is aangevuld.",
-    "fout": "Kadaster gaf geen bruikbaar antwoord. Probeer het later opnieuw.",
+    "fout": "Kadaster gaf geen bruikbaar antwoord ({reden}).",
+    "reden": "Kadaster meldde: {reden}",
     "opgehaald": "Opgehaald op {datum}.",
 }
 
@@ -6480,10 +6490,11 @@ def kadaster_blok() -> dict:
 
 
 # Ayman 12-07 (Q40): de eigenaar-knop. Concept van Rex, naar VA-83; Lumi mag herschrijven. Geen kosten- of
-# budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de €2 op is.
+# budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de €15 op is.
 EIGENAAR_TEKST = {
     "kop": "Kadaster: wie is de eigenaar",
-    "uitleg": "Een klik vraagt Kadaster wie als eigenaar staat ingeschreven op het perceel onder het hoofdadres.",
+    "uitleg": "Een klik vraagt Kadaster wie rechthebbende is van het perceel onder het hoofdadres: naam, "
+              "zakelijk recht, aandeel en adres.",
     "knop": "Zoek eigenaar op",
     "bezig": "Kadaster wordt opgevraagd…",
     "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
@@ -6492,13 +6503,20 @@ EIGENAAR_TEKST = {
     "aandeel": "aandeel {aandeel}",
     "adres": "Adres eigenaar: {adres}",
     "perceel": "Perceel {perceel}, onder het hoofdadres ({adres}). Een pand kan op meer percelen staan.",
+    "objectId": "Kadastraal object {id}.",
+    "grootte": "Perceelgrootte: {m2} m².",
+    "perceelAdressen": "Adressen op het perceel: {adressen}.",
+    "opmerking": "Opmerking van Kadaster: {opmerking}",
+    "nietGeleverd": "Kadaster levert via deze weg geen geboortedatum, akten, hypotheken, beslagen of "
+                    "erfdienstbaarheden.",
     "geen": "Kadaster gaf geen eigenaar voor perceel {perceel}.",
     "appartementsrechten": "Perceel {perceel} is in appartementsrechten gesplitst. Deze opzoeking geeft dan "
                            "geen eigenaar; elk appartement heeft een eigen eigenaar.",
     "afgeschermd": "Kadaster schermt de eigenaar van perceel {perceel} af. Er is geen naam geleverd.",
     "sleutel_geweigerd": "Kadaster weigerde onze sleutel. De sleutel in Railway moet worden gecontroleerd.",
     "limiet_kadaster": "Kadaster leverde niet: het tegoed of het maximum bij Kadaster zelf is bereikt.",
-    "fout": "Kadaster gaf geen bruikbaar antwoord. Probeer het later opnieuw.",
+    "fout": "Kadaster gaf geen bruikbaar antwoord ({reden}).",
+    "reden": "Kadaster meldde: {reden}",
     "opgehaald": "Opgehaald op {datum}.",
 }
 

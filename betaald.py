@@ -3,9 +3,10 @@ De ene bewaker voor alle betaalde opzoekingen (VA-54): weekteller, prijzen, weig
 
 Alles wat geld kost, gaat hierlangs; geen script en geen pipeline roept een betaalde bron zelf aan.
 
-- **Plafond:** 200 cent per ISO-week (maandag 00:00 tot zondag 24:00, Europe/Amsterdam), voor
-  alle betaalde bronnen samen (Ayman, 2026-11-13). VASTGOED_WEEKLIMIET_CENT mag het lager
-  zetten; een hogere of ongeldige waarde wordt genegeerd en 200 geldt.
+- **Plafond:** 1500 cent per ISO-week (maandag 00:00 tot zondag 24:00, Europe/Amsterdam), voor
+  alle betaalde bronnen samen (Ayman, 2026-11-13: € 2; verhoogd naar € 15 op 2026-12-08).
+  VASTGOED_WEEKLIMIET_CENT mag het lager zetten; een hogere of ongeldige waarde wordt genegeerd
+  en 1500 geldt.
 - **Prijzen** staan in config.yaml (`betaalde_bronnen`), in hele centen; geen prijs = geen call.
 - **Eerst reserveren:** de volledige kosten gaan in het grootboekbestand (en dat staat op
   schijf) vóór de eerste uitgaande call. Gaat het plafond erover, dan wordt niets aangeroepen.
@@ -31,15 +32,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-PLAFOND_CENT = 200  # Ayman, 2026-11-13: "at most €2 in total per week". Nooit hoger.
+PLAFOND_CENT = 1500  # Ayman, 2026-12-08: "€ 15 per week" (was 200, 2026-11-13: "at most €2"). Nooit hoger.
 VAR_GROOTBOEK = "VASTGOED_GROOTBOEK"
 VAR_VOLUME = "RAILWAY_VOLUME_MOUNT_PATH"  # zet Railway zelf zodra er een volume aan de dienst hangt
 GROOTBOEK_BESTAND = "grootboek_betaald.json"
 VAR_WEEKLIMIET = "VASTGOED_WEEKLIMIET_CENT"
 GROOTBOEK_VERSIE = 1
 
-# Ayman's regel, woord voor woord (BACKLOG, "Rules for all six"). Niet herschrijven.
-WEEKLIMIET = "Weeklimiet van €2 voor betaalde opzoekingen bereikt, weer beschikbaar vanaf maandag"
+# Ayman's regel, woord voor woord (BACKLOG, "Rules for all six"); alleen het bedrag volgt het plafond (12-08).
+WEEKLIMIET = "Weeklimiet van €15 voor betaalde opzoekingen bereikt, weer beschikbaar vanaf maandag"
 GEEN_OPSLAG = ("Betaalde opzoekingen staan uit: de weekteller heeft geen vaste opslag. "
                "Er is niets opgevraagd.")
 TELLER_ONLEESBAAR = ("Betaalde opzoekingen staan uit: de weekteller is niet te lezen. "
@@ -483,6 +484,11 @@ class Bewaker:
             if regel:
                 self._log(f"BETAALD: {bron} {pand_id}: {regel}")
         mislukt = isinstance(resultaat, dict) and bool(resultaat.get("fout"))  # Kadaster: één uitkomst per pand
+        fouten = [resultaat["fout"]] if mislukt else [
+            a["fout"] for a in (resultaat.get("adressen", []) if isinstance(resultaat, dict) else [])
+            if isinstance(a, dict) and a.get("fout")]
+        if fouten:  # één regel per mislukte betaalde call: bron, HTTP-status, foutregel van de bron; nooit namen
+            self._log(f"BETAALD mislukt: {bron} {pand_id}: " + " | ".join(str(f)[:200] for f in fouten[:3]))
         if not mislukt and not any(isinstance(a, dict) and a.get("fout") for a in
                                    (resultaat.get("adressen", []) if isinstance(resultaat, dict) else [])):
             self._onthouden[(bron, pand_id)] = (week, resultaat)

@@ -14,18 +14,27 @@ IVK zoekt op perceel, niet op adres. Daarom eerst twee gratis vragen aan PDOK, d
   4. Kadaster IVK, betaald      : POST /api/percelen/v1/koopPerceelInformatieViaAanduiding
        body   {"kadastraleAanduiding": {"kadastraleGemeente", "sectie", "perceelnummer"}, "productCode"}
        header X-API-KEY: <sleutel>   (nooit in de URL)
-       200    PlotInformation: {"kadastraleAanduiding", "perceelAdressen", "rechthebbenden": [{"rechtsvorm",
-              "aandeelTeller", "aandeelNoemer", "voornamen", "voorvoegselsAchternaam", "achternaam",
-              "statutaireNaam", "adresgegevens"}], "opmerking"}
+       200    PlotInformation: {"kadastraalObjectId", "kadastraleAanduiding", "perceelAdressen", "grootte",
+              "rechthebbenden": [{"rechtsvorm", "aandeelTeller", "aandeelNoemer", "voornamen",
+              "voorvoegselsAchternaam", "achternaam", "statutaireNaam", "adresgegevens"}], "opmerking"}
+              Dat is alles wat het schema kent (gelezen 2026-12-08); de pagina toont elk veld (Ayman 12-08:
+              "laat dan alle info zien die ook in de kadaster eigendomsinformatie te zien is, behalve die punten
+              die niet kunnen"). Niet in het schema, dus nooit getoond: geboortedatum en -plaats, akte/stukken,
+              hypotheken en beslagen, erfdienstbaarheden, kwalitatieve verplichtingen, publiekrechtelijke
+              beperkingen, koopsom (die heeft een eigen knop en wordt hier nooit bijgekocht).
        400    product niet bekend · 401 niet geautoriseerd · 403 te veel producten, appartementsrechten of
               afgeschermde persoonsgegevens (APG) · 500 interne fout
 
 Mislukt stap 1, 2 of 3, of kost het product meer dan de prijs in config.yaml, dan is er niets gekocht:
 NietVerstuurd, en betaald.py geeft de reservering vrij. Stap 4 wordt nooit opnieuw geprobeerd.
 
-Product: config.yaml `betaalde_bronnen.kadaster_eigenaar.productcode`. Leeg = het goedkoopste product dat
-Kadaster aanbiedt, en alleen als het niet meer kost dan `prijs_cent` (24: "Eigendom", verkorte informatie,
-€ 0,24 per perceel, kadaster.nl tarieven 2026). Kadaster's eigen productlijst wint nooit van onze prijs.
+Product (Ayman 12-08): "Rechten", € 2,96 per perceel: eigenaren, aandeel, zakelijk recht en het adres van de
+eigenaar. Eerder (12-07) "Eigendom" à € 0,24, dat alleen namen gaf. config.yaml
+`betaalde_bronnen.kadaster_eigenaar.productcode` wint als die is ingevuld. Leeg = kies_product(): binnen
+`prijs_cent` (296) eerst het product met "recht" in naam of code, anders het duurste. Waarom het duurste en niet
+het goedkoopste: Kadaster's producten lopen op van verkort ("Eigendom", 24) naar uitgebreider, en prijs_cent is
+op precies Rechten gezet; het goedkoopste zou weer Eigendom kopen. Nooit duurder dan prijs_cent: Kadaster's
+eigen productlijst wint nooit van onze prijs.
 
 Privacy: namen komen alleen in het antwoord aan de pagina en in het weekgeheugen van betaald.py (in het
 geheugen, weg na een herstart). Nooit in het grootboek, het log of een bestand.
@@ -58,6 +67,7 @@ STANDAARD_PDOK = "https://api.pdok.nl/bzk/locatieserver/search/v3_1"
 PAD_PRODUCTEN = "/api/producten/v1"
 PAD_KOOP = "/api/percelen/v1/koopPerceelInformatieViaAanduiding"
 TIMEOUT_SECONDEN = 15
+TIMEOUT_KOOP = 30  # de betaalde call maakt bij Kadaster een order aan; een timeout kost toch geld, dus ruimer
 CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 
 # Uitkomsten; de pagina kiest per status een eigen Nederlandse regel.
@@ -118,7 +128,18 @@ def lees_productinstelling(pad: Path = CONFIG) -> tuple[int | None, str]:
 
 # ------------------------------------------------------------------------------ PDOK (gratis)
 def _json(body: bytes):
-    return json.loads(body.decode("utf-8"))
+    return json.loads(body.decode("utf-8-sig"))  # -sig: een BOM voor de JSON is geen onleesbaar antwoord
+
+
+def probleem(body: bytes) -> str:
+    """Kadaster's eigen foutregel (ProblemDetails: title, detail), ingekort; leeg als die er niet is."""
+    try:
+        data = _json(body)
+    except Exception:  # noqa: BLE001 - geen JSON: dan geen titel
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return " - ".join(x for x in (_tekst(data.get("title")), _tekst(data.get("detail"))) if x)[:200]
 
 
 def _punt(tekst: str) -> tuple[float, float] | None:
@@ -164,7 +185,10 @@ def zoek_perceel(punt: tuple[float, float], pdok: str, http=_http) -> dict | Non
 
 # ------------------------------------------------------------------------------ Kadaster
 def kies_product(producten, prijs_cent: int, code: str) -> dict | None:
-    """Het product om te kopen: de ingestelde code, anders het goedkoopste; nooit duurder dan prijs_cent."""
+    """
+    Het product om te kopen, nooit duurder dan prijs_cent. De ingestelde code; anders het product met "recht" in
+    naam of code (Rechten, Ayman 12-08), het duurste als er meer zijn; anders het duurste binnen de prijs.
+    """
     bruikbaar = []
     for p in producten if isinstance(producten, list) else []:
         if not isinstance(p, dict) or not isinstance(p.get("code"), str):
@@ -177,7 +201,8 @@ def kies_product(producten, prijs_cent: int, code: str) -> dict | None:
             bruikbaar.append({"code": p["code"], "naam": str(p.get("naam") or p["code"]), "cent": cent})
     if code:
         return next((p for p in bruikbaar if p["code"] == code), None)
-    return min(bruikbaar, key=lambda p: (p["cent"], p["code"]), default=None)
+    rechten = [p for p in bruikbaar if "recht" in p["naam"].lower() or "recht" in p["code"].lower()]
+    return max(rechten or bruikbaar, key=lambda p: (p["cent"], p["code"]), default=None)
 
 
 def _tekst(w) -> str:
@@ -198,6 +223,10 @@ def _adres(a) -> str:
     return ", ".join(x for x in (straat, plaats) if x)
 
 
+BREUKEN = {(1, 2): "½", (1, 3): "⅓", (2, 3): "⅔", (1, 4): "¼", (3, 4): "¾", (1, 5): "⅕", (1, 6): "⅙",
+           (1, 8): "⅛", (1, 1): "geheel"}
+
+
 def lees_eigenaren(rechthebbenden) -> list[dict]:
     """De rechthebbenden zoals Kadaster ze gaf, in dezelfde volgorde. Een organisatie heeft statutaireNaam."""
     if rechthebbenden is None:
@@ -213,16 +242,34 @@ def lees_eigenaren(rechthebbenden) -> list[dict]:
         if not naam:
             continue
         teller, noemer = r.get("aandeelTeller"), r.get("aandeelNoemer")
-        aandeel = f"{teller}/{noemer}" if isinstance(teller, int) and isinstance(noemer, int) and noemer else ""
+        heel = isinstance(teller, int) and isinstance(noemer, int) and not isinstance(teller, bool) \
+            and not isinstance(noemer, bool) and noemer > 0
+        aandeel = f"{teller}/{noemer}" if heel else ""
         uit.append({"naam": naam, "soort": "organisatie" if organisatie else "persoon",
-                    "recht": _tekst(r.get("rechtsvorm")), "aandeel": aandeel, "adres": _adres(r.get("adresgegevens"))})
+                    "recht": _tekst(r.get("rechtsvorm")), "aandeel": aandeel,
+                    "aandeel_breuk": BREUKEN.get((teller, noemer), aandeel) if heel else "",
+                    "adres": _adres(r.get("adresgegevens"))})
     return uit
 
 
+def lees_perceel(data: dict) -> dict:
+    """Wat PlotInformation over het perceel zelf zegt: aanduiding, object-id, grootte, adressen, opmerking."""
+    k = data.get("kadastraleAanduiding")
+    aanduiding = " ".join(_tekst(k.get(x)) for x in ("kadastraleGemeente", "sectie", "perceelnummer")
+                          if _tekst(k.get(x))) if isinstance(k, dict) else ""
+    adressen = data.get("perceelAdressen")
+    grootte = data.get("grootte")
+    return {"aanduiding": aanduiding, "object_id": _tekst(data.get("kadastraalObjectId")),
+            "grootte_m2": grootte if isinstance(grootte, int) and not isinstance(grootte, bool) and grootte > 0
+            else None,
+            "adressen": [a for a in (_adres(x) for x in adressen) if a] if isinstance(adressen, list) else [],
+            "opmerking": _tekst(data.get("opmerking"))}
+
+
 def _uitkomst(status: str, adres: str, perceel: str, product: str = "", fout: str = "",
-              eigenaren=None, geleverd=None) -> dict:
+              eigenaren=None, geleverd=None, perceelinfo=None) -> dict:
     return {"status": status, "fout": fout, "adres": adres, "perceel": perceel, "product": product,
-            "eigenaren": eigenaren or [], "geleverd": geleverd,
+            "eigenaren": eigenaren or [], "perceelinfo": perceelinfo or {}, "geleverd": geleverd,
             "opgehaald": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
@@ -235,29 +282,31 @@ def koop(perceel: dict, product: dict, basis: str, sleutel: str, adres: str, htt
     koppen = {"X-API-KEY": sleutel, "Accept": "application/json", "Content-Type": "application/json"}
     p, naam = perceel["tekst"], product["naam"]
     try:
-        status, antwoord = http(f"{basis}{PAD_KOOP}", koppen, TIMEOUT_SECONDEN, body)
+        status, antwoord = http(f"{basis}{PAD_KOOP}", koppen, TIMEOUT_KOOP, body)
     except _NETWERK as fout:
         return _uitkomst(FOUT, adres, p, naam, f"Kadaster gaf geen antwoord ({type(fout).__name__})")
+    titel = probleem(antwoord) if status != 200 else ""
+    reden = f"HTTP {status}" + (f": {titel}" if titel else "")
     if status == 401:
-        return _uitkomst(SLEUTEL, adres, p, naam, "Kadaster weigerde de sleutel (HTTP 401)", geleverd=False)
+        return _uitkomst(SLEUTEL, adres, p, naam, f"Kadaster weigerde de sleutel ({reden})", geleverd=False)
     if status == 403:
-        try:
-            detail = " ".join(_tekst(_json(antwoord).get(k)) for k in ("title", "detail")).lower()
-        except Exception:  # noqa: BLE001 - een 403 zonder leesbare uitleg
-            detail = ""
+        detail = titel.lower()
         soort = APPARTEMENT if "appartement" in detail else AFGESCHERMD if ("afgeschermd" in detail or "apg" in detail) \
             else LIMIET
-        return _uitkomst(soort, adres, p, naam, "Kadaster leverde niet (HTTP 403)", geleverd=False)
+        return _uitkomst(soort, adres, p, naam, f"Kadaster leverde niet ({reden})", geleverd=False)
     if status != 200:
-        return _uitkomst(FOUT, adres, p, naam, f"Kadaster antwoordde met HTTP {status}")
+        return _uitkomst(FOUT, adres, p, naam, f"Kadaster antwoordde met {reden}")
     try:
         data = _json(antwoord)
         if not isinstance(data, dict):
             raise ValueError("geen object")
         eigenaren = lees_eigenaren(data.get("rechthebbenden"))
+        info = lees_perceel(data)
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as fout:
-        return _uitkomst(FOUT, adres, p, naam, f"Kadaster-antwoord onleesbaar ({type(fout).__name__})", geleverd=True)
-    return _uitkomst(GEVONDEN if eigenaren else GEEN, adres, p, naam, eigenaren=eigenaren, geleverd=True)
+        return _uitkomst(FOUT, adres, p, naam, f"Kadaster-antwoord onleesbaar ({type(fout).__name__}: {fout})"[:200],
+                         geleverd=True)
+    return _uitkomst(GEVONDEN if eigenaren else GEEN, adres, p, naam, eigenaren=eigenaren, geleverd=True,
+                     perceelinfo=info)
 
 
 def zoek_voor_bewaker(pand: dict, sleutel: str, omgeving: dict[str, str] | None = None, http=_http,

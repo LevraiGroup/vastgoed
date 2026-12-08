@@ -172,7 +172,8 @@ class AchterDeBewaker(unittest.TestCase):
 
         self.log = []
         self.bewaker = betaald.Bewaker(
-            {"KADASTER_KOOPSOM_KEY": SLEUTEL, "VASTGOED_GROOTBOEK": str(self.grootboek)},
+            {"KADASTER_KOOPSOM_KEY": SLEUTEL, "VASTGOED_GROOTBOEK": str(self.grootboek),
+             "VASTGOED_WEEKLIMIET_CENT": "200"},  # de oude grens, zodat de vijfde wordt geweigerd
             Path(__file__).resolve().parent.parent / "config.yaml", root / "output", Path(__file__).parent,
             lambda: 1_763_283_600.0,  # een vaste tijd: één week
             bronnen={"kadaster_koopsom": betaald.Bron(koopsom.aantal_bevragingen, zoek_bron)},

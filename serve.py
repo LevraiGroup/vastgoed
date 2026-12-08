@@ -17,11 +17,11 @@ Ontbreekt een van de eerste drie, is de sleutel korter dan 32 tekens of is het w
 leeg na het weghalen van spaties, dan lukt geen enkele inlog en blijft het dashboard dicht.
 
 Betaalde opzoekingen (VA-54) gaan alleen via POST /api/opzoeken, met een geldige sessie, en
-altijd door de bewaker in betaald.py (plafond 200 cent per ISO-week, prijzen in config.yaml):
+altijd door de bewaker in betaald.py (plafond 1500 cent per ISO-week, prijzen in config.yaml):
 
     VASTGOED_GROOTBOEK        pad naar het weekgrootboek (JSON) op blijvende opslag; zonder
                               dit pad wordt elke betaalde opzoeking geweigerd
-    VASTGOED_WEEKLIMIET_CENT  lager plafond in centen (standaard en maximaal 200)
+    VASTGOED_WEEKLIMIET_CENT  lager plafond in centen (standaard en maximaal 1500)
     KVK_API_KEY, KADASTER_KOOPSOM_KEY, KADASTER_EIGENAAR_KEY   sleutels; welke variabele bij welke bron hoort, staat
                               in config.yaml (betaalde_bronnen.*.sleutel_variabele)
 Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /api/panden, alleen

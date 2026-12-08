@@ -27,7 +27,7 @@ GEHEIM = {"VASTGOED_GEBRUIKER": "levrai", "VASTGOED_WACHTWOORD": "juist-wachtwoo
 SLEUTEL = "NEPSLEUTEL-niet-echt-9f3c"  # de waarde mag nergens terugkomen
 PAND_1 = "0503100000000001"
 PAND_3 = "0503100000000999"  # drie adressen, twee met dezelfde postcode + huisnummer
-WEEKREGEL = "Weeklimiet van €2 voor betaalde opzoekingen bereikt, weer beschikbaar vanaf maandag"
+WEEKREGEL = "Weeklimiet van €15 voor betaalde opzoekingen bereikt, weer beschikbaar vanaf maandag"
 
 
 def utc(*delen) -> float:
@@ -297,12 +297,14 @@ class PrijsWijzigt(Opzet):
         self.assertEqual(status, 200)
         self.assertEqual(antwoord, {"bron": "nep", "bag_pand_id": PAND_1,
                                     "resultaat": {"vestigingen": 0, "pand": PAND_1},
-                                    "kosten_cent": 6, "resterend_cent": 194, "week": "2026-W47"})
+                                    "kosten_cent": 6, "resterend_cent": 1494, "week": "2026-W47"})
         self.assertTrue(koppen["Content-Type"].startswith("application/json"))
 
 
 # --------------------------------------------------------------------- criterium 4 en 7
 class EerstReserveren(Opzet):
+    extra_omgeving = {"VASTGOED_WEEKLIMIET_CENT": "200"}  # de oude rekensommen; de € 15 zelf: StandaardPlafond
+
     def test_reservering_staat_op_schijf_voor_de_call(self):
         gezien = []
         self.nep.controle = lambda pand: gezien.append(self.week_totaal())
@@ -394,13 +396,14 @@ class Week(unittest.TestCase):
                 betaald.iso_week(moment)
 
     def test_plafond_uit_omgeving(self):
-        self.assertEqual(betaald.weeklimiet({}), (200, ""))
+        self.assertEqual(betaald.PLAFOND_CENT, 1500)  # Ayman 12-08: "€ 15 per week"
+        self.assertEqual(betaald.weeklimiet({}), (1500, ""))
         self.assertEqual(betaald.weeklimiet({"VASTGOED_WEEKLIMIET_CENT": "50"}), (50, ""))
         self.assertEqual(betaald.weeklimiet({"VASTGOED_WEEKLIMIET_CENT": "0"}), (0, ""))
-        for waarde in ("201", "100000", "-5", "twee", "1.5"):
+        for waarde in ("1501", "100000", "-5", "twee", "1.5"):
             with self.subTest(waarde=waarde):
                 plafond, melding = betaald.weeklimiet({"VASTGOED_WEEKLIMIET_CENT": waarde})
-                self.assertEqual(plafond, 200)
+                self.assertEqual(plafond, 1500)
                 self.assertIn("VASTGOED_WEEKLIMIET_CENT", melding)
 
 
@@ -413,15 +416,29 @@ class LagerPlafond(Opzet):
         self.assertEqual((status, antwoord["resterend_cent"]), (429, 4))
 
 
+class StandaardPlafond(Opzet):
+    prijs = "50"  # 30 x 50 = 1500: precies het plafond van Ayman 12-08
+
+    def test_vijftien_euro_dan_429(self):
+        for i in range(1, 31):
+            self.assertEqual(self.zoek(pand=f"05031000000{i:05d}")[0], 200, i)
+        self.assertEqual(self.week_totaal(), 1500)
+        status, antwoord, _ = self.zoek(pand="0503100000000031")
+        self.assertEqual((status, antwoord["fout"], antwoord["resterend_cent"]), (429, WEEKREGEL, 0))
+        self.assertEqual((self.nep.calls, self.week_totaal()), (30, 1500))
+
+
 class HogerPlafond(Opzet):
     extra_omgeving = {"VASTGOED_WEEKLIMIET_CENT": "5000"}
 
     def test_hoger_plafond_genegeerd(self):
-        self.assertEqual(self.server.bewaker.plafond, 200)
+        self.assertEqual(self.server.bewaker.plafond, 1500)
         self.assertTrue(any("hoger dan Ayman's plafond" in r for r in self.server.bewaker.meldingen))
 
 
 class NieuweWeek(Opzet):
+    extra_omgeving = {"VASTGOED_WEEKLIMIET_CENT": "200"}
+
     def test_maandag_begint_op_nul_en_oude_weken_blijven(self):
         self.klok.t = utc(2026, 11, 22, 22, 59)  # zondag 23:59
         for i in range(1, 34):
@@ -494,6 +511,8 @@ class DichtBijTwijfel(Opzet):
 
 # --------------------------------------------------------------------- criterium 8
 class Gelijktijdig(Opzet):
+    extra_omgeving = {"VASTGOED_WEEKLIMIET_CENT": "200"}
+
     def test_vijftig_tegelijk_hooguit_33_calls(self):
         self.nep.wacht = 0.05
         start = threading.Barrier(50)
@@ -546,7 +565,7 @@ class Herstart(Opzet):
         self.stop()
         self.start()
         status, antwoord, _ = self.zoek(pand="0503100000000006")
-        self.assertEqual((status, antwoord["resterend_cent"]), (200, 200 - 36))
+        self.assertEqual((status, antwoord["resterend_cent"]), (200, 1500 - 36))
 
 
 # --------------------------------------------------------------------- criterium 10

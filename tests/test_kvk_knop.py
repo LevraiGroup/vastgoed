@@ -1,6 +1,6 @@
 """
 VA-56: de KVK-knop per pand, door de weekbewaker (betaald.py) heen. Offline: nep-HTTP, een tijdelijk grootboek.
-Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er een bevraging uit"; de €2 per week telt
+Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er een bevraging uit"; de €15 per week telt
 alleen bevragingen.
 """
 import json
@@ -60,13 +60,13 @@ class KnopDoorDeBewaker(unittest.TestCase):
         status, j = bw.zoek("kvk", PAND)
         self.assertEqual(status, 200)
         self.assertEqual(j["kosten_cent"], 2 * n)
-        self.assertEqual(j["resterend_cent"], 200 - 2 * n)
+        self.assertEqual(j["resterend_cent"], betaald.PLAFOND_CENT - 2 * n)
         self.assertEqual(len(nep.aanroepen), n)
         self.assertEqual(len(j["resultaat"]["adressen"]), n)
         self.assertEqual(j["resultaat"]["omgeving"], "test")  # zonder KVK_BASIS: de gratis testomgeving
         status, j2 = bw.zoek("kvk", PAND)
         self.assertEqual((status, j2["kosten_cent"], j2.get("onthouden")), (200, 0, True))
-        self.assertEqual(j2["resterend_cent"], 200 - 2 * n)
+        self.assertEqual(j2["resterend_cent"], betaald.PLAFOND_CENT - 2 * n)
         self.assertEqual(len(nep.aanroepen), n)  # geen nieuwe call
 
     def test_fout_wordt_niet_onthouden_en_blijft_geteld(self):

@@ -189,7 +189,7 @@ bronnen:
 
 # === BETAALDE BRONNEN (VA-54) ======================================================
 # Opgezocht per pand met de knop op het dashboard, nooit in bulk. Alle betaalde bronnen samen
-# kosten hooguit 200 cent per ISO-week (Ayman, 2026-11-13); dat plafond staat in betaald.py en
+# kosten hooguit 1500 cent per ISO-week (Ayman, 2026-12-08: "€ 15 per week"; was 200); dat plafond staat in betaald.py en
 # kan met VASTGOED_WEEKLIMIET_CENT alleen lager. Kosten = aantal bevragingen x prijs_cent.
 # prijs_cent: hele centen, minstens 1; een bron zonder geldige prijs wordt nooit aangeroepen.
 # sleutel_variabele: de NAAM van de Railway-variabele met de sleutel. Nooit de sleutel zelf hier.
@@ -205,9 +205,11 @@ betaalde_bronnen:
     sleutel_variabele: KADASTER_KOOPSOM_KEY
   kadaster_eigenaar:
     naam: "Kadaster eigenaar"
-    prijs_cent: 24              # per perceel: "Inzicht via de kaart", Eigendom (verkorte informatie), € 0,24
-                                # (kadaster.nl tarieven 2026, gelezen 2026-12-07). Nooit meer: duurder = niet gekocht
-    productcode: ""             # Kadaster's code uit GET /api/producten/v1; leeg = het goedkoopste binnen prijs_cent
+    prijs_cent: 296             # per perceel: "Inzicht via de kaart", Rechten (eigenaren, aandeel, zakelijk recht,
+                                # adres eigenaar), € 2,96 (Ayman 12-08; was Eigendom à € 0,24). Nooit meer: duurder =
+                                # niet gekocht
+    productcode: ""             # Kadaster's code uit GET /api/producten/v1; leeg = binnen prijs_cent het product met
+                                # "recht" in de naam, anders het duurste (bronnen/eigenaar.py, kies_product)
     sleutel_variabele: KADASTER_EIGENAAR_KEY
 
 # Slot op de werklijst (VA-96). Zolang Levrai niet betaald heeft, zijn alleen de eerste panden te zien; de rest
