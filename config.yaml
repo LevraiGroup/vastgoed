@@ -213,7 +213,7 @@ betaalde_bronnen:
 # Slot op de werklijst (VA-96). Zolang Levrai niet betaald heeft, zijn alleen de eerste panden te zien; de rest
 # staat achter een slotblok. Openen is Aymans besluit: zet null, bouw het dashboard opnieuw en push.
 werklijst:
-  vrij_zichtbaar: 5             # aantal zichtbare panden; null of weglaten = alles zichtbaar (geen slot)
+  vrij_zichtbaar: null          # open sinds 2026-12-08: Levrai heeft betaald (Ayman). Aantal zichtbare panden; null of weglaten = alles zichtbaar (geen slot)
   # VA-97: zoveel dagen blijft een pand verborgen (Verberg op het dashboard), daarna staat het weer op de werklijst
   verberg_dagen: 30
 

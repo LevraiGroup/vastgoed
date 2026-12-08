@@ -550,6 +550,8 @@ staat achter één slotblok met de tekst "Ik zal het openzetten, volgt na betali
     werklijst:
       vrij_zichtbaar: 5     # zoveel panden zijn te zien; null of weglaten = alles zichtbaar
 
+**Open sinds 2026-12-08: Levrai heeft betaald (Ayman), `vrij_zichtbaar` staat op `null`.**
+
 Het slot openen is Aymans besluit, gekoppeld aan de betaling. Dan: zet `vrij_zichtbaar` op `null`, draai
 `python build_dashboard.py`, commit `design/index.html` en `config.yaml`, en push. Er is geen knop op de pagina
 die iets openzet.

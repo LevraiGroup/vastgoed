@@ -135,8 +135,9 @@ class Gebouwd(unittest.TestCase):
 
 
 class Vastgelegd(unittest.TestCase):
-    def test_gecommitte_config_heeft_het_slot_op_vijf(self):
-        self.assertEqual(load_config()["werklijst"]["vrij_zichtbaar"], 5)
+    def test_gecommitte_config_heeft_het_slot_open(self):
+        # Open sinds 2026-12-08: Levrai heeft betaald (Ayman). Daarvoor stond het op 5.
+        self.assertIsNone(load_config()["werklijst"]["vrij_zichtbaar"])
 
     def test_readme_zegt_hoe_het_slot_opengaat_en_wat_het_niet_doet(self):
         readme = (HIER.parent / "README.md").read_text(encoding="utf-8")
