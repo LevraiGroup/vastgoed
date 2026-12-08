@@ -91,7 +91,8 @@ class Gevonden(unittest.TestCase):
         self.assertTrue(url.endswith("/api/percelen/v1/koopPerceelInformatieViaAanduiding"))
         self.assertEqual(json.loads(body), {"kadastraleAanduiding": {"kadastraleGemeente": "Delft", "sectie": "C",
                                                                      "perceelnummer": 3521},
-                                            "productCode": "IVK-RECHTEN"})
+                                            "productCode": "IVK-RECHTEN",
+                                            "referentie": "VASTGOED 0503100000000001"})
         self.assertEqual(koppen["X-API-KEY"], SLEUTEL)
         for url, koppen, _ in n.aanroepen:
             self.assertNotIn(SLEUTEL, url)
@@ -167,6 +168,14 @@ class KiesProduct(unittest.TestCase):
         self.assertEqual(eigenaar.kies_product(lijst, 296, "")["code"], "IVK-RECHTEN")
         self.assertEqual(eigenaar.kies_product(lijst, 295, "")["code"], "IVK-EIGENDOM")  # nooit duurder
 
+    def test_uitgebreid_zonder_recht_in_de_naam(self):
+        # Kadaster's schema: code "IVK-UITGEBREID", naam "Uitgebreide informatie" (Ayman 12-08, € 2,96)
+        lijst = [{"code": "IVK-EIGENDOM", "naam": "Eigendom", "prijs": 0.24},
+                 {"code": "IVK-UITGEBREID", "naam": "Uitgebreide informatie", "prijs": 2.96},
+                 {"code": "IVK-X", "naam": "Iets anders", "prijs": 1.00}]
+        self.assertEqual(eigenaar.kies_product(lijst, 296, "")["code"], "IVK-UITGEBREID")
+        self.assertEqual(eigenaar.kies_product(lijst, 295, "")["code"], "IVK-X")  # nooit duurder
+
     def test_ingestelde_code_maar_nooit_duurder(self):
         self.assertEqual(eigenaar.kies_product(self.LIJST, 24, "A")["code"], "A")
         self.assertIsNone(eigenaar.kies_product(self.LIJST, 24, "C"))
@@ -231,6 +240,41 @@ class DeRedenTelt(unittest.TestCase):
         r = zoek(nep(koop=(400, body)))
         self.assertEqual(r["status"], eigenaar.FOUT)
         self.assertEqual(r["fout"], "Kadaster antwoordde met HTTP 400: Het bestelde product is niet bekend")
+
+    def test_400_validatiefout_noemt_het_veld(self):
+        # Live 12-08 (Vughterstraat 54, 's-Hertogenbosch G 8550): alleen "HTTP 400: Bad Request". Nu ook errors.
+        body = json.dumps({"type": "https://tools.ietf.org/html/rfc9110#section-15.5.1", "status": 400,
+                           "title": "One or more validation errors occurred.", "traceId": "00-abc-01",
+                           "errors": {"referentie": ["The referentie field is required."],
+                                      "$.kadastraleAanduiding.kadastraleGemeente": ["Onbekend", "Nog een"]}}).encode()
+        r = zoek(nep(koop=(400, body)))
+        self.assertEqual(r["status"], eigenaar.FOUT)
+        self.assertEqual(r["fout"], "Kadaster antwoordde met HTTP 400: One or more validation errors occurred. - "
+                                    "referentie: The referentie field is required. - "
+                                    "$.kadastraleAanduiding.kadastraleGemeente: Onbekend; Nog een")
+        self.assertNotIn("00-abc-01", r["fout"])
+
+    def test_400_extra_velden_en_platte_tekst(self):
+        body = json.dumps({"title": "Bad Request", "melding": "Referentie ontbreekt", "code": 12}).encode()
+        self.assertEqual(zoek(nep(koop=(400, body)))["fout"],
+                         "Kadaster antwoordde met HTTP 400: Bad Request - melding: Referentie ontbreekt - code: 12")
+        self.assertEqual(zoek(nep(koop=(400, b"<h1>Bad Request</h1> ongeldige  sectie")))["fout"],
+                         "Kadaster antwoordde met HTTP 400: Bad Request ongeldige sectie")
+
+    def test_foutdetail_kort_en_zonder_sleutel(self):
+        body = json.dumps({"title": "Bad Request", "detail": f"sleutel {SLEUTEL} " + "x" * 1000}).encode()
+        r = zoek(nep(koop=(400, body)))
+        self.assertNotIn(SLEUTEL, r["fout"])
+        self.assertLessEqual(len(r["fout"]), len("Kadaster antwoordde met HTTP 400: ") + eigenaar.PROBLEEM_MAX)
+
+    def test_referentie_altijd_mee_en_hoogstens_35(self):
+        self.assertEqual(eigenaar.referentie("0796100000271234"), "VASTGOED 0796100000271234")
+        self.assertEqual(len(eigenaar.referentie("9" * 60)), 35)
+        self.assertEqual(eigenaar.referentie(""), "VASTGOED")
+        n = nep()
+        zoek(n, pand={"hoofdadres": PAND["hoofdadres"]})
+        (_, _, body), = kopen(n)
+        self.assertEqual(json.loads(body)["referentie"], "VASTGOED")
 
     def test_500_zonder_body_en_403_met_titel(self):
         self.assertEqual(zoek(nep(koop=(500, b"")))["fout"], "Kadaster antwoordde met HTTP 500")

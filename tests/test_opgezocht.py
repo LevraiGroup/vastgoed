@@ -246,5 +246,13 @@ class Pagina(unittest.TestCase):
             self.assertIn(f'bewaardAntwoord(d, "{b}"', bron)
 
 
+    def test_mislukt_krijgt_geen_opgezocht_op(self):
+        # Ayman 12-08: onder "Kadaster gaf geen bruikbaar antwoord (HTTP 400)" stond "Opgezocht op ..." alsof het
+        # bewaard was. Een fout wordt niet bewaard (test_fout_of_weigering_wordt_niet_bewaard), dus ook geen datum.
+        bron = (Path(__file__).resolve().parent.parent / "build_dashboard.py").read_text(encoding="utf-8")
+        self.assertIn("if (j && j.opgezocht && !(j.resultaat && j.resultaat.fout)) uit.appendChild(", bron)
+        pagina = (Path(__file__).resolve().parent.parent / "design" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("!(j.resultaat && j.resultaat.fout)", pagina)
+
 if __name__ == "__main__":
     unittest.main()

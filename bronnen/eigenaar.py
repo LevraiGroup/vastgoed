@@ -12,7 +12,8 @@ IVK zoekt op perceel, niet op adres. Daarom eerst twee gratis vragen aan PDOK, d
   2. PDOK Locatieserver, reverse: het perceel waar dat punt in ligt (afstand 0) -> kadastrale aanduiding
   3. Kadaster IVK, gratis       : GET /api/producten/v1, de producten met hun prijs
   4. Kadaster IVK, betaald      : POST /api/percelen/v1/koopPerceelInformatieViaAanduiding
-       body   {"kadastraleAanduiding": {"kadastraleGemeente", "sectie", "perceelnummer"}, "productCode"}
+       body   {"kadastraleAanduiding": {"kadastraleGemeente", "sectie", "perceelnummer"}, "productCode",
+               "referentie": "VASTGOED <bag_pand_id>"}  (max 35; sinds 12-08, zonder gaf Kadaster HTTP 400)
        header X-API-KEY: <sleutel>   (nooit in de URL)
        200    PlotInformation: {"kadastraalObjectId", "kadastraleAanduiding", "perceelAdressen", "grootte",
               "rechthebbenden": [{"rechtsvorm", "aandeelTeller", "aandeelNoemer", "voornamen",
@@ -31,7 +32,7 @@ NietVerstuurd, en betaald.py geeft de reservering vrij. Stap 4 wordt nooit opnie
 Product (Ayman 12-08): "Rechten", € 2,96 per perceel: eigenaren, aandeel, zakelijk recht en het adres van de
 eigenaar. Eerder (12-07) "Eigendom" à € 0,24, dat alleen namen gaf. config.yaml
 `betaalde_bronnen.kadaster_eigenaar.productcode` wint als die is ingevuld. Leeg = kies_product(): binnen
-`prijs_cent` (296) eerst het product met "recht" in naam of code, anders het duurste. Waarom het duurste en niet
+`prijs_cent` (296) eerst het product met "recht" of "uitgebreid" in naam of code, anders het duurste. Waarom het duurste en niet
 het goedkoopste: Kadaster's producten lopen op van verkort ("Eigendom", 24) naar uitgebreider, en prijs_cent is
 op precies Rechten gezet; het goedkoopste zou weer Eigendom kopen. Nooit duurder dan prijs_cent: Kadaster's
 eigen productlijst wint nooit van onze prijs.
@@ -134,15 +135,42 @@ def _json(body: bytes):
     return json.loads(body.decode("utf-8-sig"))  # -sig: een BOM voor de JSON is geen onleesbaar antwoord
 
 
+PROBLEEM_MAX = 300
+_PROBLEEM_STIL = {"type", "title", "status", "detail", "instance", "errors", "traceId", "traceid"}
+
+
 def probleem(body: bytes) -> str:
-    """Kadaster's eigen foutregel (ProblemDetails: title, detail), ingekort; leeg als die er niet is."""
+    """
+    Kadaster's eigen foutregel, ingekort; leeg als er niets in staat. ProblemDetails: title, detail, en bij een
+    ASP.NET-validatiefout het `errors`-object ({"veld": ["melding", ...]}), zodat een 400 het veld noemt
+    (Ayman 12-08: HTTP 400 "Bad Request" zonder meer). Overige tekstvelden van Kadaster gaan mee; geen JSON:
+    het begin van de ruwe tekst. Een 4xx/5xx van Kadaster bevat geen eigenaarsnamen, alleen ons verzoek.
+    """
     try:
         data = _json(body)
-    except Exception:  # noqa: BLE001 - geen JSON: dan geen titel
-        return ""
+    except Exception:  # noqa: BLE001 - geen JSON: dan de ruwe tekst
+        try:
+            ruw = body.decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            return ""
+        return " ".join(re.sub(r"<[^>]*>", " ", ruw).split())[:PROBLEEM_MAX]
+    if isinstance(data, str):
+        return " ".join(data.split())[:PROBLEEM_MAX]
     if not isinstance(data, dict):
         return ""
-    return " - ".join(x for x in (_tekst(data.get("title")), _tekst(data.get("detail"))) if x)[:200]
+    delen = [x for x in (_tekst(data.get("title")), _tekst(data.get("detail"))) if x]
+    fouten = data.get("errors")
+    if isinstance(fouten, dict):
+        for veld, meldingen in fouten.items():
+            lijst = meldingen if isinstance(meldingen, list) else [meldingen]
+            tekst = "; ".join(_tekst(m) for m in lijst if _tekst(m))
+            delen.append(f"{_tekst(veld) or '?'}: {tekst}" if tekst else _tekst(veld))
+    elif isinstance(fouten, list):
+        delen.extend(_tekst(m) for m in fouten if _tekst(m) and not isinstance(m, (dict, list)))
+    for k, w in data.items():
+        if k not in _PROBLEEM_STIL and isinstance(w, (str, int, float)) and not isinstance(w, bool) and _tekst(w):
+            delen.append(f"{k}: {_tekst(w)}")
+    return " - ".join(x for x in delen if x)[:PROBLEEM_MAX]
 
 
 def _punt(tekst: str) -> tuple[float, float] | None:
@@ -190,7 +218,8 @@ def zoek_perceel(punt: tuple[float, float], pdok: str, http=_http) -> dict | Non
 def kies_product(producten, prijs_cent: int, code: str) -> dict | None:
     """
     Het product om te kopen, nooit duurder dan prijs_cent. De ingestelde code; anders het product met "recht" in
-    naam of code (Rechten, Ayman 12-08), het duurste als er meer zijn; anders het duurste binnen de prijs.
+    of "uitgebreid" in naam of code (Rechten, Ayman 12-08), het duurste als er meer zijn; anders het duurste
+    binnen de prijs.
     """
     bruikbaar = []
     for p in producten if isinstance(producten, list) else []:
@@ -204,7 +233,8 @@ def kies_product(producten, prijs_cent: int, code: str) -> dict | None:
             bruikbaar.append({"code": p["code"], "naam": str(p.get("naam") or p["code"]), "cent": cent})
     if code:
         return next((p for p in bruikbaar if p["code"] == code), None)
-    rechten = [p for p in bruikbaar if "recht" in p["naam"].lower() or "recht" in p["code"].lower()]
+    # Kadaster's schema noemt "IVK-UITGEBREID" ("Uitgebreide informatie"), zonder "recht" in de naam
+    rechten = [p for p in bruikbaar if any(w in (p["naam"] + " " + p["code"]).lower() for w in ("recht", "uitgebreid"))]
     return max(rechten or bruikbaar, key=lambda p: (p["cent"], p["code"]), default=None)
 
 
@@ -276,12 +306,25 @@ def _uitkomst(status: str, adres: str, perceel: str, product: str = "", fout: st
             "opgehaald": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
-def koop(perceel: dict, product: dict, basis: str, sleutel: str, adres: str, http=_http) -> dict:
-    """De ene betaalde call. Nooit opnieuw geprobeerd: een tweede poging kost opnieuw."""
+REFERENTIE_MAX = 35  # KoopPerceelInformatieViaAanduidingRequest.referentie, maxLength 35
+
+
+def referentie(pand_id: str) -> str:
+    """Orderreferentie voor Kadaster's factuur: "VASTGOED <bag_pand_id>", max 35 tekens. Geen persoonsgegevens."""
+    return f"VASTGOED {_tekst(pand_id)}".strip()[:REFERENTIE_MAX]
+
+
+def koop(perceel: dict, product: dict, basis: str, sleutel: str, adres: str, http=_http,
+         ref: str = "VASTGOED") -> dict:
+    """
+    De ene betaalde call. Nooit opnieuw geprobeerd: een tweede poging kost opnieuw. Altijd met `referentie`
+    (Ayman 12-08: HTTP 400 zonder; Kadata's eigen winkel vraagt "Uw referentie" voor elke bestelling).
+    """
     body = json.dumps({"kadastraleAanduiding": {"kadastraleGemeente": perceel["gemeente"],
                                                 "sectie": perceel["sectie"],
                                                 "perceelnummer": perceel["perceelnummer"]},
-                       "productCode": product["code"]}).encode("utf-8")
+                       "productCode": product["code"],
+                       "referentie": (ref or "VASTGOED")[:REFERENTIE_MAX]}).encode("utf-8")
     koppen = {"X-API-KEY": sleutel, "Accept": "application/json", "Content-Type": "application/json"}
     p, naam = perceel["tekst"], product["naam"]
     try:
@@ -289,6 +332,8 @@ def koop(perceel: dict, product: dict, basis: str, sleutel: str, adres: str, htt
     except _NETWERK as fout:
         return _uitkomst(FOUT, adres, p, naam, f"Kadaster gaf geen antwoord ({type(fout).__name__})")
     titel = probleem(antwoord) if status != 200 else ""
+    if sleutel and titel:
+        titel = titel.replace(sleutel, "***")  # de sleutel nooit op de pagina of in het log
     reden = f"HTTP {status}" + (f": {titel}" if titel else "")
     if status == 401:
         return _uitkomst(SLEUTEL, adres, p, naam, f"Kadaster weigerde de sleutel ({reden})", geleverd=False)
@@ -355,4 +400,4 @@ def zoek_voor_bewaker(pand: dict, sleutel: str, omgeving: dict[str, str] | None 
     if product is None:
         euro = f"€ {prijs_cent // 100},{prijs_cent % 100:02d}"
         raise NietVerstuurd("geen product binnen de prijs", melding=GEEN_PRODUCT.format(prijs=euro))
-    return koop(perceel, product, basis, sleutel, volledig, http)
+    return koop(perceel, product, basis, sleutel, volledig, http, ref=referentie(pand.get("bag_pand_id") or ""))

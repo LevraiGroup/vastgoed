@@ -1425,8 +1425,10 @@ function bewaardAntwoord(d, bron, kaart, sec, uit, knop, label, toon) {
   });
   return herlabel;
 }
+// Ayman 12-08: een mislukte opzoeking wordt niet bewaard, dus ook geen "Opgezocht op" eronder alsof het een
+// bewaard antwoord is. Alleen een antwoord zonder fout krijgt de datum.
 const opgezochtRegel = (uit, j, T) => {
-  if (j && j.opgezocht) uit.appendChild(maak("p", "kvk-stand", zet(T.opgezocht, {datum: datumNL(j.opgezocht)})));
+  if (j && j.opgezocht && !(j.resultaat && j.resultaat.fout)) uit.appendChild(maak("p", "kvk-stand", zet(T.opgezocht, {datum: datumNL(j.opgezocht)})));
 };
 const euro = c => "€" + (c / 100).toFixed(2).replace(".", ",");
 const adressenTekst = n => `${n} ${n === 1 ? "adres" : "adressen"}`;
