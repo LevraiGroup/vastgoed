@@ -279,6 +279,8 @@ class PrijsWijzigt(Opzet):
         schrijf_config(self.config, prijs="7")  # alleen config.yaml verandert, geen code
         self.start()
         status, antwoord, _ = self.zoek(pand=PAND_3)
+        self.assertEqual((status, antwoord["kosten_cent"]), (200, 0))  # VA-84: bewaard, dus gratis
+        status, antwoord, _ = self.vraag(body={"bron": "nep", "bag_pand_id": PAND_3, "opnieuw": True})
         self.assertEqual((status, antwoord["kosten_cent"]), (200, 14))
         self.assertEqual(self.week_totaal(), 26)
 
@@ -297,7 +299,8 @@ class PrijsWijzigt(Opzet):
         self.assertEqual(status, 200)
         self.assertEqual(antwoord, {"bron": "nep", "bag_pand_id": PAND_1,
                                     "resultaat": {"vestigingen": 0, "pand": PAND_1},
-                                    "kosten_cent": 6, "resterend_cent": 1494, "week": "2026-W47"})
+                                    "kosten_cent": 6, "resterend_cent": 1494, "week": "2026-W47",
+                                    "opgezocht": "2026-11-16T10:00:00+01:00"})
         self.assertTrue(koppen["Content-Type"].startswith("application/json"))
 
 

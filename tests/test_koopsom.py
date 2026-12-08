@@ -250,7 +250,7 @@ class KnopOpHetDashboard(unittest.TestCase):
         import build_dashboard
         t = build_dashboard.KADASTER_TEKST
         for sleutel in ("gevonden", "geen", "sleutel_geweigerd", "limiet_kadaster", "fout", "geenAdres",
-                        "geenServer", "opgehaald", "hoofdadres"):
+                        "geenServer", "opgezocht", "opnieuw", "hoofdadres"):
             self.assertTrue(t.get(sleutel), sleutel)
         self.assertIn("hoofdadres", t["hoofdadres"])  # nooit te lezen als de verkoop van het hele gebouw
         tekst = " ".join(t.values()).lower()

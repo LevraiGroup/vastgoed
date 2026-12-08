@@ -307,7 +307,9 @@ class AchterDeBewaker(unittest.TestCase):
             self.assertNotIn(geheim, boek)
             self.assertNotIn(geheim, log)
         self.assertEqual(json.loads(boek)["weken"]["2026-W50"][0]["geleverd"], True)
-        status, nog = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])  # deze week nog eens: gratis
+        bewaard = (self.boek.parent / betaald.ANTWOORDEN_BESTAND).read_text(encoding="utf-8")
+        self.assertIn("Fictief", bewaard)  # Ayman 12-08: bewaard op het volume, naast het grootboek
+        status, nog = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])  # nog eens: gratis, uit het bestand
         self.assertEqual((status, nog["kosten_cent"], nog.get("onthouden")), (200, 0, True))
 
     def test_mislukte_call_geeft_een_logregel_zonder_sleutel_of_naam(self):
@@ -330,10 +332,8 @@ class AchterDeBewaker(unittest.TestCase):
     def test_de_zesde_van_de_week_wordt_geweigerd(self):
         b = self.bewaker(nep())
         for i in range(5):  # 5 x 296 = 1480 <= 1500 (Ayman 12-08); 6 x 296 = 1776
-            b._onthouden.clear()
-            self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])[0], 200, i)
-        b._onthouden.clear()
-        status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"])
+            self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)[0], 200, i)
+        status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)
         self.assertEqual(status, 429)
         self.assertEqual(antwoord["fout"], betaald.WEEKLIMIET)
 

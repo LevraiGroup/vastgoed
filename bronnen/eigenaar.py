@@ -36,8 +36,11 @@ het goedkoopste: Kadaster's producten lopen op van verkort ("Eigendom", 24) naar
 op precies Rechten gezet; het goedkoopste zou weer Eigendom kopen. Nooit duurder dan prijs_cent: Kadaster's
 eigen productlijst wint nooit van onze prijs.
 
-Privacy: namen komen alleen in het antwoord aan de pagina en in het weekgeheugen van betaald.py (in het
-geheugen, weg na een herstart). Nooit in het grootboek, het log of een bestand.
+Privacy, GEWIJZIGD op 2026-12-08 (Ayman's besluit: "moet het wel de gegevens bewaren ipv dat het bij de volgende
+keer vergeet"): namen en adressen van eigenaren worden nu BEWAARD, in opgezocht_betaald.json naast het grootboek op
+het Railway-volume (betaald.py, VA-84), zodat het pand de volgende keer zonder kosten het antwoord toont, voor
+iedereen met de inlog. Tot die dag stonden ze alleen in het geheugen. Nog steeds nooit in het grootboek, het log,
+git of de app-map.
 
 Omgevingsvariabelen (op Railway, nooit in een bestand):
   KADASTER_EIGENAAR_KEY   de sleutel voor Inzicht via de kaart (Kadata Internet, Mijn Kadaster)

@@ -3401,6 +3401,30 @@ const PAND_TEKST = {
    week en weigert vóór de call als het niet past. Een uitkomst blijft in deze pagina staan, zodat het venster
    opnieuw openen niets opnieuw vraagt. */
 const KVK = PAYLOAD.kvk || {}, KVK_T = KVK.tekst || {}, KVK_UIT = new Map();
+/* VA-84 (Ayman 12-08): wat al eens is opgezocht, staat op de server. Eén GET per pand, nooit een call of kosten;
+   de knop wordt dan "Opnieuw opzoeken" en alleen die betaalt voor een vers antwoord. */
+const OPG = new Map();
+const opgezocht = id => {
+  if (!OPG.has(id)) OPG.set(id, typeof fetch !== "function" ? Promise.resolve({}) :
+    fetch("/api/opgezocht?bag_pand_id=" + encodeURIComponent(id), {credentials: "same-origin", cache: "no-store"})
+      .then(r => r.ok ? r.json() : null).then(j => (j && j.antwoorden) || {}).catch(() => ({})));
+  return OPG.get(id);
+};
+function bewaardAntwoord(d, bron, kaart, sec, uit, knop, label, toon) {
+  const herlabel = () => { if (kaart.get(d.id)) knop.textContent = label(true); };
+  herlabel();
+  if (!kaart.get(d.id)) opgezocht(d.id).then(a => {
+    const x = a[bron];
+    if (!x || kaart.get(d.id)) return;
+    const j = {resultaat: x.resultaat, onthouden: true, opgezocht: x.opgezocht};
+    kaart.set(d.id, j);
+    if (sec.isConnected) { toon(uit, j, true); herlabel(); }
+  });
+  return herlabel;
+}
+const opgezochtRegel = (uit, j, T) => {
+  if (j && j.opgezocht) uit.appendChild(maak("p", "kvk-stand", zet(T.opgezocht, {datum: datumNL(j.opgezocht)})));
+};
 const euro = c => "€" + (c / 100).toFixed(2).replace(".", ",");
 const adressenTekst = n => `${n} ${n === 1 ? "adres" : "adressen"}`;
 function kvkUitkomst(uit, j, ok) {
@@ -3425,6 +3449,7 @@ function kvkUitkomst(uit, j, ok) {
   }
   // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €15 op is
   // (die komt als j.fout van betaald.py, hierboven).
+  if (ok) opgezochtRegel(uit, j, KVK_T);
 }
 function kvkSectie(d) {
   const sec = maak("section", "pand-kvk"); sec.setAttribute("aria-label", KVK_T.kop || "KVK");
@@ -3437,13 +3462,16 @@ function kvkSectie(d) {
   knop.setAttribute("aria-label", `${KVK_T.knop}: ${adressenTekst(n)}, kost ${kost}`);
   sec.append(knop, maak("p", "kvk-stand", `${adressenTekst(n)} × ${euro(prijs)} = ${kost}`), uit);
   const eerder = KVK_UIT.get(d.id); if (eerder) kvkUitkomst(uit, eerder, true);
+  const herlabel = bewaardAntwoord(d, "kvk", KVK_UIT, sec, uit, knop,
+    nog => `${nog ? KVK_T.opnieuw : KVK_T.knop} · ${kost}`, kvkUitkomst);
   knop.addEventListener("click", () => {
     if (knop.disabled) return;
     knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, KVK_T.bezig));
-    const af = (j, ok) => { if (ok) KVK_UIT.set(d.id, j); if (sec.isConnected) kvkUitkomst(uit, j, ok); knop.disabled = false; };
+    const af = (j, ok) => { if (ok) KVK_UIT.set(d.id, j); if (sec.isConnected) kvkUitkomst(uit, j, ok); knop.disabled = false; herlabel(); };
+    const opnieuw = !!KVK_UIT.get(d.id);
     if (typeof fetch !== "function") return af(null, false);
     fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kvk", bag_pand_id: d.id})})
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kvk", bag_pand_id: d.id, opnieuw})})
       .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
       .catch(() => af(null, false));
   });
@@ -3470,7 +3498,7 @@ function kadUitkomst(uit, j, ok) {
     uit.appendChild(maak("p", "kvk-fout", zet(KAD_T[st] || KAD_T.fout, {reden: r.fout || "onbekend"})));
     if (r.fout && st !== "fout") uit.appendChild(maak("p", "kvk-stand", zet(KAD_T.reden, {reden: r.fout})));
   }
-  if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(KAD_T.opgehaald, {datum: datumNL(r.opgehaald)})));
+  opgezochtRegel(uit, j, KAD_T);
 }
 function kadasterSectie(d) {
   const sec = maak("section", "pand-kvk pand-kadaster"); sec.setAttribute("aria-label", KAD_T.kop || "Kadaster");
@@ -3483,17 +3511,20 @@ function kadasterSectie(d) {
   knop.setAttribute("aria-label", `${KAD_T.knop}: hoofdadres, kost ${kost}`);
   sec.append(knop, uit);
   const eerder = KAD_UIT.get(d.id); if (eerder) kadUitkomst(uit, eerder, true);
+  const herlabel = bewaardAntwoord(d, "kadaster_koopsom", KAD_UIT, sec, uit, knop,
+    nog => `${nog ? KAD_T.opnieuw : KAD_T.knop} · ${kost}`, kadUitkomst);
   knop.addEventListener("click", () => {
     if (knop.disabled) return;
     knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, KAD_T.bezig));
     const af = (j, ok) => {
       const goed = ok && j && j.resultaat && !j.resultaat.fout;
       if (goed) KAD_UIT.set(d.id, j);
-      if (sec.isConnected) kadUitkomst(uit, j, ok); knop.disabled = false;
+      if (sec.isConnected) kadUitkomst(uit, j, ok); knop.disabled = false; herlabel();
     };
+    const opnieuw = !!KAD_UIT.get(d.id);
     if (typeof fetch !== "function") return af(null, false);
     fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_koopsom", bag_pand_id: d.id})})
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_koopsom", bag_pand_id: d.id, opnieuw})})
       .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
       .catch(() => af(null, false));
   });
@@ -3532,7 +3563,7 @@ function eigUitkomst(uit, j, ok) {
     uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel, reden: r.fout || "onbekend"})));
     if (r.fout && st !== "fout") uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.reden, {reden: r.fout})));
   }
-  if (j.onthouden && r.opgehaald) uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.opgehaald, {datum: datumNL(r.opgehaald)})));
+  opgezochtRegel(uit, j, EIG_T);
 }
 function eigenaarSectie(d) {
   const sec = maak("section", "pand-kvk pand-eigenaar"); sec.setAttribute("aria-label", EIG_T.kop || "Eigenaar");
@@ -3545,17 +3576,20 @@ function eigenaarSectie(d) {
   knop.setAttribute("aria-label", `${EIG_T.knop}: perceel onder het hoofdadres, kost ${kost}`);
   sec.append(knop, uit);
   const eerder = EIG_UIT.get(d.id); if (eerder) eigUitkomst(uit, eerder, true);
+  const herlabel = bewaardAntwoord(d, "kadaster_eigenaar", EIG_UIT, sec, uit, knop,
+    nog => `${nog ? EIG_T.opnieuw : EIG_T.knop} · ${kost}`, eigUitkomst);
   knop.addEventListener("click", () => {
     if (knop.disabled) return;
     knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, EIG_T.bezig));
     const af = (j, ok) => {
       const goed = ok && j && j.resultaat && !j.resultaat.fout;
       if (goed) EIG_UIT.set(d.id, j);
-      if (sec.isConnected) eigUitkomst(uit, j, ok); knop.disabled = false;
+      if (sec.isConnected) eigUitkomst(uit, j, ok); knop.disabled = false; herlabel();
     };
+    const opnieuw = !!EIG_UIT.get(d.id);
     if (typeof fetch !== "function") return af(null, false);
     fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id})})
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id, opnieuw})})
       .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
       .catch(() => af(null, false));
   });
@@ -6448,9 +6482,11 @@ KVK_TEKST = {
     "bezig": "KVK wordt opgevraagd…",
     "geenAdres": "Dit pand heeft geen adres dat KVK kan opzoeken. Er is niets opgevraagd.",
     "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
-                  "die deze week al gelukt is, kost dan niets.",
+                  "die al gelukt is, kost dan niets.",
     "nul": "geen bedrijf ingeschreven",
     "test": "Let op: dit is de testomgeving van KVK, met verzonnen bedrijven.",
+    "opgezocht": "Opgezocht op {datum}.",
+    "opnieuw": "Opnieuw opzoeken",
 }
 
 
@@ -6463,7 +6499,7 @@ KADASTER_TEKST = {
     "bezig": "Kadaster wordt opgevraagd…",
     "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
     "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
-                  "die deze week al gelukt is, kost dan niets.",
+                  "die al gelukt is, kost dan niets.",
     "gevonden": "Laatst verkocht op {datum}",
     "hoofdadres": "Dit is de laatste verkoop van het hoofdadres ({adres}), niet per se van het hele pand.",
     "eerder": "Eerdere verkopen:",
@@ -6474,7 +6510,8 @@ KADASTER_TEKST = {
                        "Kadaster is aangevuld.",
     "fout": "Kadaster gaf geen bruikbaar antwoord ({reden}).",
     "reden": "Kadaster meldde: {reden}",
-    "opgehaald": "Opgehaald op {datum}.",
+    "opgezocht": "Opgezocht op {datum}.",
+    "opnieuw": "Opnieuw opzoeken",
 }
 
 
@@ -6499,7 +6536,7 @@ EIGENAAR_TEKST = {
     "bezig": "Kadaster wordt opgevraagd…",
     "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
     "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
-                  "die deze week al gelukt is, kost dan niets.",
+                  "die al gelukt is, kost dan niets.",
     "aandeel": "aandeel {aandeel}",
     "adres": "Adres eigenaar: {adres}",
     "perceel": "Perceel {perceel}, onder het hoofdadres ({adres}). Een pand kan op meer percelen staan.",
@@ -6517,7 +6554,8 @@ EIGENAAR_TEKST = {
     "limiet_kadaster": "Kadaster leverde niet: het tegoed of het maximum bij Kadaster zelf is bereikt.",
     "fout": "Kadaster gaf geen bruikbaar antwoord ({reden}).",
     "reden": "Kadaster meldde: {reden}",
-    "opgehaald": "Opgehaald op {datum}.",
+    "opgezocht": "Opgezocht op {datum}.",
+    "opnieuw": "Opnieuw opzoeken",
 }
 
 
