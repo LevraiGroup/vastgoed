@@ -5,7 +5,7 @@ Actieve module(s):
   - energielabel : RVO EP-online          -> slecht_of_ontbrekend_energielabel (+2)
 
 Betaald, per pand via de knop en alleen door betaald.py (nooit in bulk, geen score): kvk (VA-55/56)
-koopsom (Kadaster, VA-59) en eigenaar (Kadaster Inzicht via de kaart, Ayman 12-07).
+koopsom (Kadaster, VA-59) en eigenaar (Kadaster Objectinformatie, per adres; Ayman 12-07, 12-09).
 
 Contract per module:
   NAAM: str

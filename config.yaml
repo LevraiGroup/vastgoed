@@ -185,7 +185,7 @@ drempels:
 # Voeden de 'wacht'-signalen in de leadscore. Standaard UIT: zonder sleutel blijft het
 # signaal inactief en telt de score exact zoals nu. Zet 'actief: true' zodra de sleutel
 # is ingevuld en draai dan: python verrijk.py
-# KVK, Kadaster Koopsom en Kadaster eigenaar zijn per pand op te zoeken met een knop (betaalde_bronnen hieronder); ze tellen niet mee in de score
+# KVK en Kadaster Koopsom zijn per pand, Kadaster eigenaar per adres op te zoeken met een knop (betaalde_bronnen hieronder); ze tellen niet mee in de score
 bronnen:
   energielabel:                 # RVO EP-online — GRATIS data, wel persoonlijke API-key
     # VA-58: python ep_online.py ophalen haalt het maandbestand met de sleutel uit de omgevingsvariabele
@@ -217,11 +217,12 @@ betaalde_bronnen:
     sleutel_variabele: KADASTER_KOOPSOM_KEY
   kadaster_eigenaar:
     naam: "Kadaster eigenaar"
-    prijs_cent: 296             # per perceel: "Inzicht via de kaart", Rechten (eigenaren, aandeel, zakelijk recht,
-                                # adres eigenaar), € 2,96 (Ayman 12-08; was Eigendom à € 0,24). Nooit meer: duurder =
-                                # niet gekocht
-    productcode: ""             # Kadaster's code uit GET /api/producten/v1; leeg = binnen prijs_cent het product met
-                                # "recht" in de naam, anders het duurste (bronnen/eigenaar.py, kies_product)
+    prijs_cent: 296             # per adres: Objectinformatie, product Rechten (eigenaren, recht, aandeel, adres
+                                # eigenaar), € 2,96 (Ayman 12-08). Eén klik = één adres (Ayman 12-09). Nooit meer:
+                                # rekent Kadaster's productlijst meer, dan wordt niets gekocht
+    productcode: "rechten"      # Kadaster's code uit GET /objectinformatieapi/api/v1/products (bronnen/eigenaar.py)
+    bewaar_geboortegegevens: false  # true = geboortedatum, geboorteplaats en overlijden ook in opgezocht_betaald.json.
+                                # false (standaard): alleen op de pagina bij de opzoeking. Ayman beslist (12-09)
     sleutel_variabele: KADASTER_EIGENAAR_KEY
 
 # Slot op de werklijst (VA-96). Zolang Levrai niet betaald heeft, zijn alleen de eerste panden te zien; de rest

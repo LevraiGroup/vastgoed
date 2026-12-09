@@ -68,6 +68,7 @@ OUTPUT = BASIS / "output"
 PAD_OPZOEKEN = "/api/opzoeken"
 PAD_PANDEN = "/api/panden"
 PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
+ADRES_PATROON = r"[1-9][0-9]{3}[A-Z]{2} [0-9]{1,5}[A-Z]?(?:-[0-9A-Z]{1,4})?"  # bronnen/eigenaar.py, sleutel_van()
 PAD_OPGEZOCHT = "/api/opgezocht"  # bewaarde antwoorden van één pand (VA-84, Ayman 12-08); GET, kost nooit iets
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
@@ -624,6 +625,8 @@ class Handler(SimpleHTTPRequestHandler):
         """
         Eén betaalde opzoeking (VA-54). Het verzoek noemt alleen een bron en een bag_pand_id; de
         adressen zoekt de server zelf op. Alles wat hier geweigerd wordt, heeft niets aangeroepen.
+        Kadaster eigenaar zoekt per adres (Ayman 12-09): dan noemt het verzoek ook `adres`, de adressleutel
+        ("2611HK 20A-2"); de bewaker controleert dat dat adres bij het pand hoort.
         """
         if not self._ingelogd():
             return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": NIET_INGELOGD, "kosten_cent": 0})
@@ -640,14 +643,17 @@ class Handler(SimpleHTTPRequestHandler):
             verzoek = json.loads(self.rfile.read(lengte).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             verzoek = None
-        if (not isinstance(verzoek, dict) or not {"bron", "bag_pand_id"} <= set(verzoek) <= {"bron", "bag_pand_id", "opnieuw"}
+        if (not isinstance(verzoek, dict)
+                or not {"bron", "bag_pand_id"} <= set(verzoek) <= {"bron", "bag_pand_id", "opnieuw", "adres"}
                 or not isinstance(verzoek.get("opnieuw", False), bool)
+                or ("adres" in verzoek and (not isinstance(verzoek["adres"], str)
+                                            or not re.fullmatch(ADRES_PATROON, verzoek["adres"])))
                 or not isinstance(verzoek["bron"], str) or not isinstance(verzoek["bag_pand_id"], str)
                 or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", verzoek["bron"])
                 or not re.fullmatch(r"[0-9]{16}", verzoek["bag_pand_id"])):
             return self._stuur_json(HTTPStatus.BAD_REQUEST, {"fout": ONGELDIG_VERZOEK, "kosten_cent": 0})
         status, antwoord = self.bewaker.zoek(verzoek["bron"], verzoek["bag_pand_id"],
-                                             opnieuw=verzoek.get("opnieuw", False))
+                                             opnieuw=verzoek.get("opnieuw", False), adres=verzoek.get("adres"))
         self._stuur_json(status, antwoord)
 
     def _opgezocht(self, kop_alleen: bool):

@@ -130,6 +130,17 @@ class Bewaren(Opzet):
             self.assertNotIn(geheim, "\n".join(self.logs))
         self.assertNotIn(SLEUTEL, self.bestand.read_text(encoding="utf-8"))
 
+    def test_per_adres_naast_een_oud_antwoord_per_pand(self):
+        # Ayman 12-09: per adres. Een eerder (IVK-)antwoord per pand blijft staan; niets wordt overschreven.
+        a = betaald.Antwoorden(self.bestand)
+        a.zet("nep", PAND, "2026-12-08T10:00:00+01:00", {"oud": True})
+        a.zet("nep", PAND, "2026-12-09T10:00:00+01:00", {"nieuw": 1}, adres="2611AA 1")
+        a.zet("nep", PAND, "2026-12-09T11:00:00+01:00", {"nieuw": 2}, adres="2611AA 3")
+        self.assertEqual(a.haal("nep", PAND)["resultaat"], {"oud": True})
+        self.assertEqual(a.haal("nep", PAND, "2611AA 1")["resultaat"], {"nieuw": 1})
+        self.assertIsNone(a.haal("nep", PAND, "2611AA 2"))
+        self.assertEqual(sorted(a.van_pand(PAND)["nep"]["adressen"]), ["2611AA 1", "2611AA 3"])
+
     def test_onleesbaar_bestand_weigert_zonder_call(self):
         self.bestand.write_text("{kapot", encoding="utf-8")
         status, a = self.bewaker().zoek("nep", PAND)
@@ -223,6 +234,25 @@ class ViaDeServer(Opzet):
         self.assertEqual(self.vraag("POST", "/api/opzoeken", {"bron": "nep", "bag_pand_id": PAND, "opnieuw": "ja"})[0], 400)
         self.assertEqual(self.nep.calls, 2)
 
+    def test_per_adres_via_post_en_get(self):
+        per = betaald.Bron(aantal=lambda pand: 1, adressen=lambda pand: ["2611AA 1"],
+                           zoek=lambda pand, sleutel, adres: {**self.nep.zoek(pand, sleutel), "adres": adres})
+        self.server.bewaker.bronnen = {"nep": per}
+        status, a = self.vraag("POST", "/api/opzoeken", {"bron": "nep", "bag_pand_id": PAND, "adres": "2611AA 1"})
+        self.assertEqual((status, a["kosten_cent"], a["adres"]), (200, 296, "2611AA 1"))
+        status, b = self.vraag("GET", f"/api/opgezocht?bag_pand_id={PAND}")
+        self.assertEqual(b["antwoorden"]["nep"]["adressen"]["2611AA 1"]["resultaat"]["adres"], "2611AA 1")
+        for fout in ({"adres": "2611aa 1"}, {"adres": 1}, {"adres": "x" * 50}, {"adres": "2611AA 1", "extra": 1}):
+            with self.subTest(fout=fout):
+                self.assertEqual(self.vraag("POST", "/api/opzoeken", {"bron": "nep", "bag_pand_id": PAND, **fout})[0], 400)
+        self.assertEqual(self.vraag("POST", "/api/opzoeken", {"bron": "nep", "bag_pand_id": PAND,
+                                                              "adres": "2611AA 2"})[0], 404)
+        self.assertEqual(self.nep.calls, 1)
+
+    def test_adres_bij_een_bron_per_pand_is_400(self):
+        status, a = self.vraag("POST", "/api/opzoeken", {"bron": "nep", "bag_pand_id": PAND, "adres": "2611AA 1"})
+        self.assertEqual((status, a["fout"], self.nep.calls), (400, betaald.GEEN_PER_ADRES.format(naam="Nep"), 0))
+
     def test_get_vraagt_inlog_en_een_geldig_id(self):
         self.assertEqual(self.vraag("GET", f"/api/opgezocht?bag_pand_id={PAND}", cookie=False)[0], 401)
         self.assertEqual(self.vraag("GET", "/api/opgezocht?bag_pand_id=12")[0], 400)
@@ -241,9 +271,12 @@ class Pagina(unittest.TestCase):
             self.assertEqual(blok["tekst"]["opnieuw"], "Opnieuw opzoeken")
         bron = (Path(__file__).resolve().parent.parent / "build_dashboard.py").read_text(encoding="utf-8")
         self.assertIn('"/api/opgezocht?bag_pand_id="', bron)
-        for b in ("kvk", "kadaster_koopsom", "kadaster_eigenaar"):
+        for b in ("kvk", "kadaster_koopsom"):
             self.assertIn(f'body: JSON.stringify({{bron: "{b}", bag_pand_id: d.id, opnieuw}})', bron)
             self.assertIn(f'bewaardAntwoord(d, "{b}"', bron)
+        # Kadaster eigenaar per adres (Ayman 12-09): het bewaarde antwoord per adres uit dezelfde GET
+        self.assertIn('body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id, adres: sleutel, opnieuw})', bron)
+        self.assertIn("a.kadaster_eigenaar && a.kadaster_eigenaar.adressen", bron)
 
 
     def test_mislukt_krijgt_geen_opgezocht_op(self):
