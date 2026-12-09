@@ -373,9 +373,9 @@ class AchterDeBewaker(unittest.TestCase):
         self.assertIn("geen perceel", antwoord["fout"])
         self.assertEqual(json.loads(self.boek.read_text(encoding="utf-8"))["weken"].get("2026-W50", []), [])
 
-    def test_de_zesde_van_de_week_wordt_geweigerd(self):
+    def test_de_zeventiende_van_de_week_wordt_geweigerd(self):
         b = self.bewaker(nep())
-        for i in range(5):  # 5 x 296 = 1480 <= 1500 (Ayman 12-08); 6 x 296 = 1776
+        for i in range(16):  # 16 x 296 = 4736 <= 5000 (Ayman 12-09); 17 x 296 = 5032
             self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)[0], 200, i)
         status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], opnieuw=True)
         self.assertEqual(status, 429)
