@@ -1400,7 +1400,7 @@ const PAND_TEKST = {
   maps: "Open in Google Maps", sv: "Open in Street View", bag: "Open in BAG-viewer",
   open: "Open pand", openLabel: a => `Open pand: alle gegevens van ${a}`,
 };
-/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €15 per
+/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €50 per
    week en weigert vóór de call als het niet past. Een uitkomst blijft in deze pagina staan, zodat het venster
    opnieuw openen niets opnieuw vraagt. */
 const KVK = PAYLOAD.kvk || {}, KVK_T = KVK.tekst || {}, KVK_UIT = new Map();
@@ -1452,7 +1452,7 @@ function kvkUitkomst(uit, j, ok) {
       if (a.onvolledig) uit.appendChild(maak("p", null, `KVK noemt er ${n}; hier staan de eerste ${a.vestigingen.length}.`));
     });
   }
-  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €15 op is
+  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €50 op is
   // (die komt als j.fout van betaald.py, hierboven).
   if (ok) opgezochtRegel(uit, j, KVK_T);
 }

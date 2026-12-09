@@ -201,7 +201,7 @@ bronnen:
 
 # === BETAALDE BRONNEN (VA-54) ======================================================
 # Opgezocht per pand met de knop op het dashboard, nooit in bulk. Alle betaalde bronnen samen
-# kosten hooguit 1500 cent per ISO-week (Ayman, 2026-12-08: "€ 15 per week"; was 200); dat plafond staat in betaald.py en
+# kosten hooguit 5000 cent per ISO-week (Ayman, 2026-12-09: "pas de maximum ook aan naar 50 per week"; was 1500, daarvoor 200); dat plafond staat in betaald.py en
 # kan met VASTGOED_WEEKLIMIET_CENT alleen lager. Kosten = aantal bevragingen x prijs_cent.
 # prijs_cent: hele centen, minstens 1; een bron zonder geldige prijs wordt nooit aangeroepen.
 # sleutel_variabele: de NAAM van de Railway-variabele met de sleutel. Nooit de sleutel zelf hier.
