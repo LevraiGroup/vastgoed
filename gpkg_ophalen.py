@@ -196,25 +196,35 @@ def download(href: str, deel: Path, lengte: int, timeout: float) -> int:
     return overgedragen
 
 
-def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 60) -> tuple[dict, int]:
+def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 60,
+               gebouwd: str | None = None) -> tuple[dict, int]:
     """
     De controle en zo nodig de download. Geeft (resultaat, exitcode). Een onbereikbare of
     onleesbare feed geeft GpkgFout: dan is er niets gedaan en wordt er niets geschreven.
+
+    'gebouwd' (JJJJ-MM-DD, VA-77) is de datum van de GeoPackage waaruit de gepubliceerde werklijst al is
+    gebouwd. Op een machine zonder blijvende schijf (GitHub Actions) staat die GeoPackage niet in de
+    bronmap; dan geldt 'gebouwd' als het nieuwste bestand, zodat niet elke nacht 7,8 GB binnenkomt.
     """
+    if gebouwd is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", gebouwd):
+        raise GpkgFout("ongeldige_invoer", f"--gebouwd moet JJJJ-MM-DD zijn, niet {gebouwd!r}.")
     r: dict = {"gecontroleerd_om": datetime.now().astimezone().isoformat(timespec="seconds"),
                "feed_url": feed_url, "bron_map": str(bron)}
     entry, n_feed = haal_feed(feed_url, timeout)
-    nieuwste = nieuwste_op_schijf(bron)
+    op_schijf = nieuwste_op_schijf(bron)
+    nieuwste = max(d for d in (op_schijf, gebouwd) if d) if (op_schijf or gebouwd) else None
     r.update(feed_datum=entry.datum, feed_updated=entry.updated, feed_lengte=entry.lengte,
-             feed_href=entry.href, nieuwste_op_schijf=nieuwste, bytes_overgedragen=n_feed)
+             feed_href=entry.href, nieuwste_op_schijf=op_schijf, gebouwd=gebouwd, bytes_overgedragen=n_feed)
 
     def klaar(uitkomst: str, melding: str, code: int) -> tuple[dict, int]:
         r.update(uitkomst=uitkomst, melding=melding)
         return r, code
 
     if nieuwste and entry.datum <= nieuwste:
+        waar = (f"bestand op schijf is bag-light_{nieuwste}.gpkg" if nieuwste == op_schijf
+                else f"gebouwde maand is die van {nieuwste} (--gebouwd)")
         return klaar("geen_nieuwere", f"Geen nieuwere GeoPackage: PDOK meldt {entry.datum}, het nieuwste "
-                     f"bestand op schijf is bag-light_{nieuwste}.gpkg. Niets gedownload.", 0)
+                     f"{waar}. Niets gedownload.", 0)
 
     bron.mkdir(parents=True, exist_ok=True)
     deel = bron / f"bag-light.gpkg.{entry.datum}.deel"
@@ -269,10 +279,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bron", type=Path, default=ins["bron_map"], help="map met bag-light_<datum>.gpkg")
     parser.add_argument("--resultaat", type=Path, default=ins["resultaat"], help="JSON met de uitkomst")
     parser.add_argument("--min-vrij-gb", type=float, default=ins["min_vrij_gb"], help="vrije ruimte vooraf")
+    parser.add_argument("--gebouwd", help="JJJJ-MM-DD: de GeoPackage waaruit de werklijst al gebouwd is (VA-77)")
     args = parser.parse_args(argv)
     begin = time.monotonic()
     try:
-        r, code = controleer(args.feed, args.bron, args.min_vrij_gb)
+        r, code = controleer(args.feed, args.bron, args.min_vrij_gb, gebouwd=args.gebouwd)
     except GpkgFout as fout:
         print(f"FOUT: {fout} Niets gedownload en niets geschreven.", file=sys.stderr)
         return 1

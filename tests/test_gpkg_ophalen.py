@@ -185,6 +185,28 @@ class Download(unittest.TestCase):
         r, code = self.controleer()
         self.assertEqual((code, self.inhoud()), (0, ["bag-light_2026-12-01.gpkg"]))
 
+    # VA-77: op GitHub Actions is de bronmap elke nacht leeg; --gebouwd zegt welke maand al gebouwd is.
+    def test_lege_schijf_met_gebouwd_downloadt_niets(self):
+        self.oud.rename(self.map / "elders.gpkg")
+        self.server.zet_feed("2026-11-01T00:00:00Z")
+        r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-11-01")
+        self.assertEqual((code, r["uitkomst"]), (0, "geen_nieuwere"))
+        self.assertIn("gebouwde maand is die van 2026-11-01", r["melding"])
+        self.assertEqual(self.server.gpkg_verzoeken(), [])
+        self.assertEqual(self.inhoud(), [])
+
+    def test_lege_schijf_met_gebouwd_en_nieuwere_feed_downloadt(self):
+        self.oud.rename(self.map / "elders.gpkg")
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-11-01")
+        self.assertEqual((code, r["uitkomst"]), (0, "gedownload"), r.get("melding"))
+        self.assertEqual(self.inhoud(), ["bag-light_2026-12-01.gpkg"])
+
+    def test_gebouwd_moet_een_datum_zijn(self):
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        with self.assertRaises(go.GpkgFout):
+            go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="november")
+
     def test_afgebroken_en_de_volgende_nacht_verder(self):
         self.server.zet_feed("2026-12-01T00:00:00Z")
         self.server.modus = "kort"
