@@ -145,7 +145,7 @@ class DraaiMetStub(unittest.TestCase):
             for i, code in enumerate(codes):
                 # Elke gemeente krijgt een pand met dezelfde laatste 8 cijfers: LEV-DE-… zou botsen.
                 yield {"bag_pand_id": f"{code}100000{i % 7:06d}", "gemeentecode": code, "aantal_vbo": 1,
-                       "uitsluitredenen": [], "uitgesloten": False, "categorieen": ["A"], "leadscore": 10,
+                       "uitsluitredenen": [], "uitgesloten": False, "categorieen": ["A"], "leadscore": 45,
                        "hoofdadres": "", "woonplaats": "", "opp_per_functie": {}, "aantal_per_functie": {}}
         return maak
 

@@ -142,7 +142,7 @@ class DelftAugustusViaSqlite(unittest.TestCase):
         self.assertEqual(len(self.sqlite) - len(actief), 1314)
         self.assertEqual(len(in_cat), 2346)
         drempel = self.cfg["drempels"]["score_min_voor_werklijst"]
-        self.assertEqual(sum(1 for p in in_cat if p["leadscore"] >= drempel), 1668)
+        self.assertEqual(sum(1 for p in actief if p["leadscore"] >= drempel), 2)  # VA-108: v1.1-score, drempel 40
 
     def test_mastervolgorde_gelijk(self):
         def master(panden):

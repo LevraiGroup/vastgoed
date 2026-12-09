@@ -46,7 +46,7 @@ DEKKINGSREGEL = ("LET OP: 9 van 10 verblijfsobjecten geschreven; 1 ontbreken. "
 
 
 def rijen_gpkg(codes, slechte_geom=True):
-    """Per gemeente één pand met een winkel en een woning (categorie A, leadscore 11)."""
+    """Per gemeente één pand met een winkel en een woning (categorie A; v1.1-score 40 in een grote gemeente, anders 30)."""
     rijen = []
     for n, code in enumerate(codes):
         pand = f"{code}10000{n:07d}"
@@ -125,7 +125,9 @@ class Keten(unittest.TestCase):
         nieuw = uit / "werklijst_nederland_2026-12.csv"
         self.assertTrue(nieuw.is_file())
         with open(nieuw, encoding="utf-8-sig") as fh:
-            self.assertEqual(len(fh.read().splitlines()) - 1, 26)  # 25 grote gemeenten + 1 elders
+            # VA-108: woon 15 + bouwjaar 1900 10 + 220 m² 5 = 30, en een grote gemeente +10 = 40. Alleen de 25 grote
+            # gemeenten halen de drempel van 40; het pand elders (30) niet.
+            self.assertEqual(len(fh.read().splitlines()) - 1, 25)
         self.assertEqual(sha(vorige), voor["vorige"], "de vorige werklijst moet byte-gelijk blijven")
         self.assertNotEqual(sha(uit / "proefresultaat_20_nederland.csv"), voor["proef"])
         self.assertNotEqual(sha(self.project / "design" / "index.html"), voor["pagina"])
@@ -133,7 +135,7 @@ class Keten(unittest.TestCase):
         # Ook het dedup-register (in git) groeit: wie publiceert (VA-74), moet het meenemen.
         nu_register = register.read_text(encoding="utf-8-sig").splitlines()
         self.assertEqual(nu_register[:len(regels_register)], regels_register)
-        self.assertEqual(len(nu_register) - len(regels_register), 26)
+        self.assertEqual(len(nu_register) - len(regels_register), 25)  # VA-108: zie hierboven
         # De datamap is een instelling: snapshot en panden_nederland.json staan daar, niet in het project.
         self.assertIn("bag_nl_2026-12-01.sqlite", os.listdir(self.data))
         self.assertTrue((self.data / "panden_nederland.json").is_file())

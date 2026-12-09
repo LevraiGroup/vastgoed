@@ -30,7 +30,8 @@ from bronnen import koopsom as koopsom_bron
 from bronnen import kvk as kvk_bron
 import leads as leadsmod
 from gebieden import resolve, slug
-from selectie import load_config, naar_100
+import selectie
+from selectie import load_config
 
 BASE = Path(__file__).parent
 DATA = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
@@ -172,9 +173,9 @@ def lees_panden(panden_pad: Path) -> tuple[list[dict] | None, str]:
     return panden, ""
 
 
-def binnen_a_e(panden: list[dict]) -> list[dict]:
-    """De mastervoorraad: niet uitgesloten en in minstens één categorie A–E."""
-    return [p for p in panden if not p["uitgesloten"] and p["categorieen"]]
+def binnen_a_e(panden: list[dict], cfg: dict) -> list[dict]:
+    """De mastervoorraad: niet uitgesloten, en in een categorie A–E of met genoeg punten (VA-108)."""
+    return [p for p in panden if selectie.in_voorraad(p, cfg)]
 
 
 def werklijst_aantal(act: list[dict], drempel: int) -> int:
@@ -204,7 +205,7 @@ def kantoor(gebied: str, bron: list[dict] | None, panden: list[dict] | None,
     drempels = cfg.get("drempels") or {}
     drempel = drempels.get("score_min_voor_werklijst")
     actief = actieve_bronnen(cfg)
-    act = binnen_a_e(panden) if panden is not None else None
+    act = binnen_a_e(panden, cfg) if panden is not None else None
     werklijst = werklijst_aantal(act, drempel) if act is not None and drempel is not None else None
 
     verrijkt = None
@@ -219,7 +220,8 @@ def kantoor(gebied: str, bron: list[dict] | None, panden: list[dict] | None,
                    # Wanneer een ophaling verouderd is, is nog niet vastgesteld.
                    "verouderd": False},
         "selectie": {"panden": len(panden) if panden is not None else None,
-                     "a_e": len(act) if act is not None else None,
+                     # Categorie A–E is sinds VA-108 beschrijvend: de telling blijft die van de categorieën.
+                     "a_e": sum(1 for p in act if p["categorieen"]) if act is not None else None,
                      "werklijst": werklijst,
                      "drempel": drempel,
                      "werklijst_min": drempels.get("werklijst_min"),
@@ -507,6 +509,12 @@ PAND_VELDEN = [  # (veld, label, soort)
     ("pandcategorie", "Hoofdcategorie", "tekst"),
     ("leadscore", "Leadscore (punten)", "getal"),
     ("score100", "Score-index (/100)", "getal"),
+    # VA-108: Levrai-briefing v1.1.
+    ("klasse", "Klasse", "tekst"),
+    ("klasse_actie", "Actie", "tekst"),
+    ("betrouwbaarheid", "Betrouwbaarheid (%)", "getal"),
+    ("handmatige_controle", "Handmatige controle", "janee"),
+    ("courante_locatie", "Courante locatie (grote gemeente)", "janee"),
     ("score_opbouw", "Score-opbouw", "opbouw"),
     ("selectiereden", "Selectiereden", "tekst"),
     ("uitgesloten", "Uitgesloten", "janee"),
@@ -524,7 +532,7 @@ PAND_VELDEN = [  # (veld, label, soort)
     ("energielabel_registratiedatum", "Registratiedatum energielabel", "geen_datum"),
 ]
 # Velden die een Delfts record niet heeft: daar geen rij, in plaats van drie keer 'onbekend'.
-ALLEEN_LANDELIJK = {"gemeente", "gemeentecode", "grote_gemeente"}
+ALLEEN_LANDELIJK = {"gemeente", "gemeentecode", "grote_gemeente", "courante_locatie"}
 # Velden die een record alleen heeft als het energielabel aan staat (VA-58): zonder geen rij.
 ALLEEN_MET_ENERGIELABEL = {"energielabel", "energielabel_registratiedatum"}
 ALLEEN_ALS_AANWEZIG = ALLEEN_LANDELIJK | ALLEEN_MET_ENERGIELABEL
@@ -714,10 +722,24 @@ def kaartregel(p: dict, landelijk: bool) -> str:
 # Korte tags voor de kwalificatie-signalen die de gebruiker belangrijk vindt.
 # 'kind' stuurt de kleur: leeg = opvallend (amber), rest = groen.
 QUAL_TAG = {
-    "Buiten gebruik / leegstaand": ("🏚 leegstaand", "leeg"),
-    "In verbouwing": ("🔧 in verbouwing", "bouw"),
-    "Slecht of ontbrekend energielabel": ("⚡ slechte staat", "ok"),
+    "leeg": ("🏚 leegstaand", "leeg"),
+    "bouw": ("🔧 in verbouwing", "bouw"),
+    "label": ("⚡ slechte staat", "ok"),
 }
+
+
+def signalen(p: dict) -> list[dict]:
+    """De tags van een pand, uit het record zelf (VA-108: de score-opbouw kent 'in verbouwing' niet meer)."""
+    st = set(p.get("vbo_statussen") or [])
+    uit = []
+    if p.get("pandstatus") == "Pand buiten gebruik" or "Verblijfsobject buiten gebruik" in st:
+        uit.append(("leeg", "buiten gebruik — leegstaand"))
+    if p.get("pandstatus") == "Verbouwing pand" or "Verbouwing verblijfsobject" in st:
+        uit.append(("bouw", "in verbouwing"))
+    for it in p.get("score_opbouw") or []:
+        if it.get("sleutel") == "energielabel" and it.get("behaald"):
+            uit.append(("label", it["detail"]))
+    return [{"t": QUAL_TAG[k][0], "k": QUAL_TAG[k][1], "d": d} for k, d in uit]
 
 
 def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list], list]:
@@ -731,8 +753,7 @@ def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list]
     dp0 = gangbare_peildatum(top)
     for p in top:
         f = {k: round(v) for k, v in p["opp_per_functie"].items() if v}
-        sig = [{"t": QUAL_TAG[it["label"]][0], "k": QUAL_TAG[it["label"]][1], "d": it["detail"]}
-               for it in p["score_opbouw"] if it["label"] in QUAL_TAG and it["behaald"]]
+        sig = signalen(p)
         ob = [criteria.nr([it["label"], it["punten"], it["status"], it["detail"]]) for it in p["score_opbouw"]]
         lead = {
             "a": p["hoofdadres"].split(",")[0],
@@ -748,6 +769,9 @@ def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list]
             "wp": p.get("woonplaats", ""),
             "s100": p["score100"],
             "raw": p["leadscore"],
+            "kl": p.get("klasse", ""),  # VA-108: klasse A+ t/m D, betrouwbaarheid en handmatige controle
+            "bt": p.get("betrouwbaarheid"),
+            "hc": 1 if p.get("handmatige_controle") else 0,
             "sig": sig,
             "ob": ob,
             "detail": pand_kort(p, waarden),  # VA-61/62: alle velden, luchtfoto en kaartlinks
@@ -1564,7 +1588,7 @@ def bouw_payload_gebied(cfg: dict) -> dict:
         bron, bron_reden = None, panden_reden
     else:
         bron, bron_reden = lees_bron(panden_pad)
-    act = binnen_a_e(panden)
+    act = binnen_a_e(panden, cfg)
     # Binnen gelijke score een zinnige volgorde: meer woningen, dan ouder, dan groter.
     top = sorted(act, key=lambda p: (
         -p["score100"],
@@ -3313,7 +3337,7 @@ function opbouwHTML(d){
     let pts;
     if(it.status==="behaald") pts=`+${it.punten}`;
     else if(it.status==="aftrek") pts=`${it.punten}`;
-    else if(it.status==="inactief") pts=`wacht · +${it.punten}`;
+    else if(it.status==="inactief") pts=`onbekend · 0 van ${it.punten}`;
     else pts="0";
     return `<li class="${cls[it.status]}">
       <span class="ci">${ic[it.status]}</span>
@@ -3321,11 +3345,11 @@ function opbouwHTML(d){
       <span class="cp">${pts}</span></li>`;
   }).join("");
   return `<details class="brk"><summary>Score-opbouw
-      <em>${d.raw} van ${BUDGET} punten benut</em>
+      <em>${d.raw} van ${BUDGET} punten${d.kl?` · klasse ${d.kl}`:""}</em>
       <span class="caret">▾</span></summary>
     <ul>${rows}</ul>
-    <div class="brkfoot"><b>${d.raw}</b> van ${BUDGET} modelpunten → index <b>${d.s100}/100</b>.
-      Grijze criteria (○) leveren nog niets tot hun databron is gekoppeld.</div>
+    <div class="brkfoot">Leadscore <b>${d.raw}/100</b>${d.kl?`, klasse <b>${d.kl}</b>`:""}${d.bt!=null?` · betrouwbaarheid <b>${d.bt}%</b>`:""}${d.hc?" · <b>handmatige controle</b>":""}.
+      Grijze criteria (○) zijn onbekend: ze leveren nog geen punten op.</div>
   </details>`;
 }
 
@@ -5801,12 +5825,7 @@ APARTE_PAGINAS = {"brein": BREIN_NAAM}   # menu-items die een eigen bestand open
 # Tot VA-104 staan deze voorwaarden als getal in selectie.scoor() en categoriseer(), niet in config.yaml.
 # De pagina leest ze uit deze ene tabel; tests/test_brein.py houdt elke waarde tegen de code (VA-99 crit. 3).
 SCORE_GRENZEN = {
-    "vbo_min": 3, "vbo_max": 10,           # vbo_3_tot_10: 3 <= aantal_vbo <= 10
-    "bouwjaar_voor": 1940,                 # bouwjaar_voor_1940: 0 < bouwjaar < 1940
-    "opp_min": 200, "opp_max": 800,        # opp_200_800: 200 <= oppervlakte <= 800
-    "adressen_min": 3,                     # min_3_adressen: aantal_adressen >= 3
-    "groot_opp": 400, "groot_vbo_max": 2,  # groot_opp_1_2_eenheden: oppervlakte >= 400 en aantal_vbo <= 2
-    "functiegroepen_min": 3,               # opvallende_functiecombinatie, en categorie E: >= 3 soorten gebruik
+    "functiegroepen_min": 3,               # categorie E: >= 3 soorten gebruik (de score van v1.1 kent dit niet meer)
 }
 
 BREIN_TEKST = {
@@ -5833,7 +5852,7 @@ BREIN_TEKST = {
     "a_e.noot": "Een pand kan in meer dan één categorie vallen. Daarom tellen A tot en met E samen op tot meer dan "
                 "{a_e}.",
     "geschikt.naam": "Score {drempel} of hoger",
-    "geschikt.sub": "panden in A–E met genoeg punten",
+    "geschikt.sub": "niet afgevallen panden met genoeg punten",
     "register.naam": "Nooit twee keer",
     "register.sub": "Een geleverd pand komt niet terug",
     "loting.naam": "Rangorde en loting",
@@ -5856,7 +5875,8 @@ BREIN_TEKST = {
                     "samen en telt hoeveel woningen, winkels, kantoren en andere ruimtes erin zitten, hoeveel "
                     "adressen het pand heeft, de oppervlakte van alles samen en het bouwjaar. Vanaf hier is het pand "
                     "de eenheid: één pand is één lead.",
-    "regel.a_e": "Een pand gaat door als het in minstens één van vijf categorieën uit de briefing van Levrai valt:",
+    "regel.a_e": "Elk pand krijgt een categorie uit de eerste briefing van Levrai als het in een van deze vijf past. "
+                 "Sinds briefing v1.1 is de categorie een beschrijving, geen voorwaarde voor de werklijst:",
     "cat.A": "Minstens {min_winkel} winkel en {min_woon} woning, samen minstens {min_vbo} verblijfsobjecten, "
              "{opp_min}–{opp_max} m², gebouwd vóór {bouwjaar_voor}.",
     "cat.B": "Minstens {min_woon} woning en {min_overig_bedrijfsmatig} kantoor- of bedrijfsruimte, minstens "
@@ -5874,37 +5894,36 @@ BREIN_TEKST = {
                 "één pand.",
     "grenzen": "Grenzen tellen mee.",
     "uit.kop": "Wat altijd afvalt",
-    "uit.intro": "Sommige panden doen nooit mee, ook niet als ze in een categorie passen:",
+    "uit.intro": "Sommige panden doen nooit mee:",
     "uit.status": "panden met de BAG-status {statussen};",
-    "uit.opp": "panden groter dan {opp_groter_dan} m², en panden zonder bekende oppervlakte;",
+    "uit.opp": "panden groter dan {opp_groter_dan} m²;",
     "uit.doel": "panden die alleen een of meer van deze gebruiksdoelen hebben: {doelen};",
     "uit.complex": "grote moderne complexen: {modern_complex_vbo_min} of meer verblijfsobjecten en gebouwd in "
                    "{modern_complex_bouwjaar_vanaf} of later.",
-    "uit.leegstand": "Leegstand sluit niet uit. Een pand dat buiten gebruik is, krijgt juist {buiten_gebruik_bag} "
-                     "punten extra (zie Score).",
+    "uit.leegstand": "Leegstand sluit niet uit. Een pand dat volgens de BAG buiten gebruik is, krijgt juist "
+                     "{leegstand} punten (zie Score). Ontbrekende gegevens sluiten ook niet uit.",
     "uit.aantal": "{uitgesloten} panden vallen hierdoor af.",
-    "regel.score": "Elk pand in A–E krijgt punten voor wat het kansrijk maakt. Opgeteld is dat de leadscore.",
-    "score.winkel_plus_wonen": "Winkel en woning in één pand",
-    "score.bedrijf_kantoor_plus_wonen": "Kantoor of bedrijf en woning in één pand",
-    "score.bedrijf_kantoor_plus_wonen.noot": "Niet samen met winkel en woning: dan telt alleen die.",
-    "score.vbo_3_tot_10": "{vbo_min} tot en met {vbo_max} verblijfsobjecten",
-    "score.groot_opp_1_2_eenheden": "{groot_opp} m² of meer, met 1 of {groot_vbo_max} verblijfsobjecten",
-    "score.groot_opp_1_2_eenheden.noot": "Kan niet samen met {vbo_min} tot en met {vbo_max} verblijfsobjecten.",
-    "score.bouwjaar_voor_1940": "Gebouwd vóór {bouwjaar_voor}",
-    "score.opp_200_800": "{opp_min}–{opp_max} m²",
-    "score.min_3_adressen": "{adressen_min} of meer adressen",
-    "score.opvallende_functiecombinatie": "{functiegroepen_min} of meer soorten gebruik in één pand",
-    "score.buiten_gebruik_bag": "Leegstaand: buiten gebruik volgens de BAG",
-    "score.verbouwing_bag": "In verbouwing volgens de BAG",
-    "score.slecht_of_ontbrekend_energielabel": "Slecht of geen energielabel ({labels})",
+    "regel.score": "Elk pand krijgt punten volgens de formule van Levrai (briefing v1.1), samen hooguit 100. Wat "
+                   "onbekend is, levert nog geen punten op, maar staat wel bij het pand.",
+    "score.woonfunctie": "Woonfunctie",
+    "score.leegstand": "Leegstand",
+    "score.leegstand.noot": "Nu: buiten gebruik volgens de BAG. Dat is een aanwijzing, geen bevestiging.",
+    "score.energielabel": "Energielabel {labels}",
+    "score.energielabel.noot": "Geen geregistreerd label is onbekend: nader onderzoeken.",
+    "score.bouwjaar": "Bouwjaar: {bouwjaren}",
+    "score.eigendom": "Eigendom langer dan {jaren} jaar",
+    "score.oppervlakte": "Gebruiksoppervlakte hooguit {opp} m²",
+    "score.renovatie": "Renovatiepotentie",
+    "score.splitsing": "Splitsings- of transformatiepotentie",
+    "score.locatie": "Courante locatie: een van de {aantal} gemeenten met de meeste inwoners (CBS)",
+    "score.onbekend.noot": "Nog geen bron: telt nu als onbekend.",
     "score.uit": "uit",
     "score.uit.noot": "Staat uit: telt nu niet mee.",
-    "score.aftrek": "Aftrek",
-    "score.recent_gebouwd_of_vernieuwd": "Gebouwd in {bouwjaar_vanaf} of later",
-    "score.groot_appartementencomplex": "{modern_complex_vbo_min} of meer verblijfsobjecten",
+    "score.klassen": "Klassen",
     "score.drempel": "Een pand komt in aanmerking voor de werklijst bij {drempel} punten of meer.",
-    "score.index": "Op de kaarten van de werklijst staat de score als index: {schaal_max} punten is 100, {drempel} "
-                   "punten is {drempel_index}.",
+    "score.betrouwbaarheid": "Naast de score staat de betrouwbaarheid: het deel van de 100 punten waarvan de gegevens "
+                             "zijn geverifieerd. Een A of A+ met minder dan {onder}% betrouwbaarheid krijgt "
+                             "‘handmatige controle’.",
     "regel.register": "Een pand dat op een werklijst is geleverd, komt niet opnieuw op een werklijst, in welk gebied "
                       "ook. Het register legt per pand vast in welke maand en op welke werklijst het is geleverd.",
     "regel.loting": "De geschikte panden staan op leadscore, de hoogste eerst. Bij gelijke score beslist een loting "
@@ -5923,11 +5942,12 @@ BREIN_TEKST = {
                               "die je nog niet kreeg, klaar voor je visuele controle op de kaart, de luchtfoto en "
                               "Street View.",
 }
-# De signalen in Lumi's volgorde, dan de aftrek. Sleutels van config.yaml 'score'.
-BREIN_SIGNALEN = ("winkel_plus_wonen", "bedrijf_kantoor_plus_wonen", "vbo_3_tot_10", "groot_opp_1_2_eenheden",
-                  "bouwjaar_voor_1940", "opp_200_800", "min_3_adressen", "opvallende_functiecombinatie",
-                  "buiten_gebruik_bag", "verbouwing_bag", "slecht_of_ontbrekend_energielabel")
-BREIN_AFTREK = ("recent_gebouwd_of_vernieuwd", "groot_appartementencomplex")
+# De criteria van briefing v1.1 in de volgorde van de briefing (VA-108); punten uit config.yaml 'score'.
+BREIN_SIGNALEN = (("woonfunctie", "woonfunctie"), ("leegstand", "leegstand"), ("energielabel", "energielabel_slecht"),
+                  ("bouwjaar", None), ("eigendom", "eigendom_lang"), ("oppervlakte", "oppervlakte_klein"),
+                  ("renovatie", "renovatiepotentie"), ("splitsing", "splitsing_transformatie"),
+                  ("locatie", "courante_locatie"))
+BREIN_ONBEKEND = ("eigendom", "renovatie", "splitsing")
 CATEGORIE_SLEUTEL = {"A": "A_winkel_wonen", "B": "B_bedrijf_kantoor_wonen", "C": "C_klein_wooncomplex",
                      "D": "D_groot_oud_pand", "E": "E_afwijkend"}
 MIN = "−"   # het minteken van Lumi, geen streepje
@@ -6031,18 +6051,21 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
     regel = (p(T["regel.a_e"]) + f'<ul>{"".join(cat_items)}</ul>' + p(T["cat.noot"] + " " + T["grenzen"])
              + f'<h3>{escape(T["uit.kop"])}</h3>' + p(T["uit.intro"])
              + "<ul>" + "".join(f"<li>{escape(x)}</li>" for x in uit) + "</ul>"
-             + p(T["uit.leegstand"].format(buiten_gebruik_bag=nl_getal(cfg_s["buiten_gebruik_bag"]))))
+             + p(T["uit.leegstand"].format(leegstand=nl_getal(cfg_s["leegstand"]))))
     if t.get("uitgesloten") is not None:
         regel += p(T["uit.aantal"].format(uitgesloten=nl_getal(t["uitgesloten"])))
     stappen.append(stap("a_e", T["a_e.naam"], nl_getal(a_e), sub, regel))
 
-    # 4 score ≥ drempel
+    # 4 score ≥ drempel (VA-108: de formule van briefing v1.1)
     el = (cfg.get("bronnen") or {}).get("energielabel") or {}
-    woorden = {**{s: nl_getal(v) for s, v in SCORE_GRENZEN.items()},
-               "bouwjaar_voor": str(SCORE_GRENZEN["bouwjaar_voor"]),
-               "labels": _of([str(x).upper() for x in el.get("slechte_labels") or []]) or LEEG,
-               "bouwjaar_vanaf": str(cfg_u["bouwjaar_vanaf"]),
-               "modern_complex_vbo_min": nl_getal(cfg_u["modern_complex_vbo_min"])}
+    vorige, bj = 0, []
+    for r in cfg_s["bouwjaar"]:
+        bj.append(f"vóór {r['tot']} {r['punten']}" if not vorige else f"{vorige}–{r['tot'] - 1} {r['punten']}")
+        vorige = r["tot"]
+    woorden = {"labels": _of([str(x).upper() for x in el.get("slechte_labels") or []]) or LEEG,
+               "bouwjaren": "; ".join(bj), "jaren": str(cfg_s["eigendom_jaren"]),
+               "opp": nl_getal(cfg_s["oppervlakte_max"]),
+               "aantal": nl_getal((cfg.get("drempels") or {}).get("aantal_grote_gemeenten"))}
 
     def rij(sleutel: str, punten: str, noot: str = "", uit_: bool = False) -> str:
         label = escape(_m2(T["score." + sleutel].format(**woorden)))
@@ -6052,18 +6075,22 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
         return f"<tr><td>{label}</td><td{klasse}>{escape(punten)}</td></tr>"
 
     rijen = []
-    for sleutel in BREIN_SIGNALEN:
-        if sleutel == "slecht_of_ontbrekend_energielabel" and el.get("actief") is not True:
+    for sleutel, cfg_sleutel in BREIN_SIGNALEN:
+        if sleutel == "energielabel" and el.get("actief") is not True:
             rijen.append(rij(sleutel, T["score.uit"], T["score.uit.noot"], uit_=True))   # Lumi: getoond als uit
             continue
-        rijen.append(rij(sleutel, _punten(cfg_s[sleutel]), T.get(f"score.{sleutel}.noot", "").format(**woorden)))
-    aftrek = [rij(a, _punten(cfg_s[a])) for a in BREIN_AFTREK]
+        punten = max(r["punten"] for r in cfg_s["bouwjaar"]) if cfg_sleutel is None else cfg_s[cfg_sleutel]
+        noot = T["score.onbekend.noot"] if sleutel in BREIN_ONBEKEND else T.get(f"score.{sleutel}.noot", "")
+        rijen.append(rij(sleutel, _punten(punten), noot))
+    klassen = "".join(f"<tr><td>{escape(k['klasse'])} · {escape(k['actie'])}</td>"
+                      f"<td>{escape(nl_getal(k['vanaf']))}+</td></tr>"
+                      for k in sorted(cfg.get("klassen") or [], key=lambda k: -k["vanaf"]))
     d_cfg = cfg["drempels"]["score_min_voor_werklijst"]
     regel = (p(T["regel.score"]) + f'<table>{"".join(rijen)}</table>'
-             + f'<h3>{escape(T["score.aftrek"])}</h3><table>{"".join(aftrek)}</table>'
+             + f'<h3>{escape(T["score.klassen"])}</h3><table>{klassen}</table>'
              + p(T["score.drempel"].format(drempel=nl_getal(d_cfg)) + " " + T["grenzen"])
-             + p(T["score.index"].format(schaal_max=nl_getal(cfg_s["schaal_max"]), drempel=nl_getal(d_cfg),
-                                         drempel_index=nl_getal(naar_100(d_cfg, cfg)))))
+             + p(T["score.betrouwbaarheid"].format(
+                 onder=nl_getal((cfg.get("betrouwbaarheid") or {}).get("handmatig_onder")))))
     stappen.append(stap("geschikt", T["geschikt.naam"].format(drempel=nl_getal(drempel)), nl_getal(geschikt),
                         escape(T["geschikt.sub"]), regel))
 

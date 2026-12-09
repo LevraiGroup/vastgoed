@@ -248,7 +248,7 @@ class InHetRecord(unittest.TestCase):
         uit, aan = self.panden(False), self.panden(True, telt_mee=False)
         self.assertEqual({k: (v["leadscore"], v["score100"]) for k, v in uit.items()},
                          {k: (v["leadscore"], v["score100"]) for k, v in aan.items()})
-        regel = next(r for r in aan[P3]["score_opbouw"] if r["label"] == "Slecht of ontbrekend energielabel")
+        regel = next(r for r in aan[P3]["score_opbouw"] if r["sleutel"] == "energielabel")
         self.assertEqual((regel["status"], regel["detail"]), ("inactief", "energielabel geen; telt nog niet mee in de score"))
 
     def test_ontbrekend_labelbestand_stopt_de_run(self):

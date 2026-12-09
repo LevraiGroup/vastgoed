@@ -62,8 +62,10 @@ VERWACHT = {
     "uitgesloten": 1_314,
     "in_categorie": 2_346,
     "per_categorie": {"A": 348, "B": 322, "C": 1_322, "D": 562, "E": 360},
-    "werklijst_drempel": 8,
-    "werklijst": 1_668,
+    # VA-108 (Ayman 2026-12-08, Levrai v1.1): drempel 8 -> 40 en werklijst 1.668 -> 2. Zonder energielabels
+    # (de Delft-basis) en zonder gemeente haalt een pand hooguit 30 punten, met BAG-leegstand 50.
+    "werklijst_drempel": 40,
+    "werklijst": 2,
 }
 
 
@@ -100,8 +102,9 @@ class TestDelftCijfers(unittest.TestCase):
         )
         cls.actief = [p for p in cls.panden if not p["uitgesloten"]]
         cls.in_cat = [p for p in cls.actief if p["categorieen"]]
+        cls.voorraad = [p for p in cls.actief if selectie.in_voorraad(p, cls.cfg)]  # VA-108: A-E of genoeg punten
         # Zelfde volgorde als run_proef.py voor de mastervoorraad.
-        cls.master = sorted(cls.in_cat, key=lambda p: (-p["leadscore"], p["bag_pand_id"]))
+        cls.master = sorted(cls.voorraad, key=lambda p: (-p["leadscore"], p["bag_pand_id"]))
         cls.csv_rijen = lees_master_csv() if MASTER_CSV.exists() else None
         cls.na = momentopname()
 
@@ -130,7 +133,7 @@ class TestDelftCijfers(unittest.TestCase):
 
     def test_aantal_werklijst(self):
         drempel = self.cfg["drempels"]["score_min_voor_werklijst"]
-        n = sum(1 for p in self.in_cat if p["leadscore"] >= drempel)
+        n = sum(1 for p in self.actief if p["leadscore"] >= drempel)  # VA-108: geen categorie nodig
         self.assertEqual(n, VERWACHT["werklijst"])
 
     def _vereis_csv(self):

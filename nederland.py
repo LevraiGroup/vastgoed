@@ -164,7 +164,7 @@ def draai(cfg: dict, keuze: str | None, kolommen: list[str], rij, uit: Path, dat
     with tempfile.TemporaryDirectory(dir=tmp) as werkmap, \
             closing(sqlite3.connect(Path(werkmap) / "master.sqlite")) as master:
         master.execute("CREATE TABLE m (score INTEGER, id TEXT, rij TEXT)")
-        for p in selectie.stroom_panden([snap], cfg, NAAM, kort="NL"):
+        for p in selectie.stroom_panden([snap], cfg, NAAM, kort="NL", groot=groot):
             code = p.get("gemeentecode") or ""
             codes_gezien.add(code)
             p["lead_id"] = f"LEV-NL-{p['bag_pand_id']}"  # VA-37 crit. 7: uniek in heel Nederland
@@ -180,9 +180,10 @@ def draai(cfg: dict, keuze: str | None, kolommen: list[str], rij, uit: Path, dat
                 continue
             for c in p["categorieen"]:
                 per_cat[c] += 1
-            if not p["categorieen"]:
-                continue
-            tel["a_e"] += 1
+            if p["categorieen"]:
+                tel["a_e"] += 1  # beschrijvend; sinds VA-108 geen poort meer voor de werklijst
+            elif p["leadscore"] < score_min:
+                continue  # niet in de voorraad: geen categorie en te weinig punten (selectie.in_voorraad)
             if p.get("energielabel"):
                 tel["met_energielabel"] += 1  # Verrijking op het dashboard: panden A-E met een gekoppeld label
             master.execute("INSERT INTO m VALUES (?, ?, ?)",

@@ -98,7 +98,7 @@ class CsvTerugLezen(unittest.TestCase):
         with open(VASTGELEGD, encoding="utf-8-sig", newline="") as fh:
             rijen = list(csv.DictReader(fh, delimiter=";"))
         for kolom in selectie.JANEE_KOLOMMEN:
-            self.assertEqual({r[kolom] for r in rijen}, {"False"})  # van vóór VA-79
+            self.assertEqual({r[kolom] for r in rijen}, {"nee"})  # opnieuw geschreven in VA-108, dus na VA-79
             self.assertEqual({selectie.lees_janee(r[kolom]) for r in rijen}, {False})
 
     def test_nieuwe_csv_leest_terug(self):

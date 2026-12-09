@@ -276,9 +276,9 @@ noemt; het valt nooit terug op de datum van vandaag.
 
 Naast het proefresultaat en de mastervoorraad schrijft `run_proef.py` de maandelijkse
 werklijst: `output/werklijst_<gebied>_<JJJJ-MM>.csv`, met dezelfde kolommen en hetzelfde
-formaat als de mastervoorraad. Daarin staan de panden die niet zijn uitgesloten, in
-minstens één categorie A-E vallen en een leadscore hebben van minstens
-`drempels.score_min_voor_werklijst`, hoogste score eerst, hoogstens
+formaat als de mastervoorraad. Daarin staan de panden die niet zijn uitgesloten en een
+leadscore hebben van minstens `drempels.score_min_voor_werklijst` (sinds VA-108 is een
+categorie A-E geen voorwaarde meer), hoogste score eerst, hoogstens
 `drempels.werklijst_max` stuks. De maand in de naam is die van de ophaaldatum van de
 snapshot (bij meerdere woonplaatsen de nieuwste), niet die van vandaag. Panden met dezelfde
 score staan op hun lotnummer van die maand, de SHA-256 (hexadecimaal, oplopend) van de
@@ -286,6 +286,19 @@ tekst `<JJJJ-MM>:<bag_pand_id>`, bijvoorbeeld `2026-08:0503100000000001`, zodat 
 maand altijd dezelfde lijst geeft en een andere maand op de grensscore andere panden kiest.
 Komen er minder dan `drempels.werklijst_min` panden in aanmerking, dan meldt
 `run_proef.py` hoeveel het er zijn en schrijft het bestand toch.
+
+### Leadscore 0–100 (Levrai-briefing v1.1, VA-108, sinds 2026-12-08)
+
+`leadscore` = de som van de punten voor aangetoonde criteria, hooguit 100: woonfunctie 15,
+leegstand 20 (BAG "buiten gebruik", indicatief), energielabel D t/m G 10, bouwjaar (vóór 1945 10,
+1945–1969 8, 1970–1990 5), eigendom langer dan 15 jaar 10, gebruiksoppervlakte hooguit 300 m² 5,
+renovatiepotentie 10, splitsings- of transformatiepotentie 10, courante locatie 10 (een van de
+`aantal_grote_gemeenten`, indicatief). Onbekend levert 0 punten op en staat per pand in de
+score-opbouw en in de kolom `onbekende_criteria`; eigendom, renovatie en splitsing hebben nog geen
+bron en zijn dus voor elk pand onbekend. Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
+`klasse_actie`, `betrouwbaarheid` (de gewichten van de geverifieerde criteria, in procent) en
+`handmatige_controle` (A of A+ onder 50%). De werklijst neemt panden vanaf 40 punten (klasse C).
+Alles staat in `config.yaml` onder `score`, `klassen` en `betrouwbaarheid`.
 
 Alle grenswaarden en scoregewichten staan ook in `config.yaml` en zijn configureerbaar,
 zoals de briefing vereist. Bestandsnamen en dashboard-titel volgen automatisch het
@@ -406,7 +419,8 @@ niets en meldt het waarom.
 | Unieke BAG-panden | 24.008 |
 | Uitgesloten | 1.314 |
 | **Binnen categorie A-E** | **2.346** |
-| Werklijst (score ≥ 8) | 1.655 |
+| Werklijst (score ≥ 8, het model van vóór VA-108) | 1.655 |
+| Werklijst (v1.1-score ≥ 40, zonder energielabels, sinds VA-108) | 2 |
 
 ### Technische voorraad per categorie
 
@@ -522,7 +536,7 @@ Twee stappen, beide met `ep_online.py`, en een map die een instelling is
 
 **Geparkeerd in [TOEKOMSTVERBETERINGEN.md](TOEKOMSTVERBETERINGEN.md):** leegstand via KVK
 (koppeling getest en werkend, wacht op productiesleutel) en verkoophistorie via Kadaster
-Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt niet mee in de score). Het budget voor de /100-index (`schaal_max`) is nu **26**.
+Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt niet mee in de score). Sinds VA-108 is de leadscore zelf een 0–100-score (`schaal_max` 100).
 
 Het **dedup-register** (briefing sectie 7 stap 4) is gebouwd: zie "Dedup-register" hierboven.
 Verder nog te bouwen: de maandelijkse mutatiedetectie. Het veld `laatst_beoordeeld` staat al

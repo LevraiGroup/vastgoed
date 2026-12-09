@@ -23,7 +23,7 @@ from selectie import (
 )
 import nederland
 import register
-from selectie import JANEE_KOLOMMEN, controleer_drempels, janee, nl_tal
+from selectie import JANEE_KOLOMMEN, controleer_drempels, in_voorraad, janee, nl_tal
 from snapshots import SnapshotFout
 
 BASE = Path(__file__).parent
@@ -36,7 +36,8 @@ KOLOMMEN = [
     "lead_id", "bag_pand_id", "hoofdadres", "gekoppelde_adressen", "woonplaats",
     "postcode", "bouwjaar", "pandstatus", "vbo_ids", "aantal_vbo", "aantal_adressen",
     "gebruiksdoelen", "opp_per_functie", "totale_oppervlakte", "pandcategorie",
-    "categorieen", "leadscore", "selectiereden", "visuele_controle", "beoordeling",
+    "categorieen", "leadscore", "klasse", "klasse_actie", "betrouwbaarheid", "handmatige_controle",
+    "onbekende_criteria", "selectiereden", "visuele_controle", "beoordeling",
     "eerder_geselecteerd", "laatst_beoordeeld", "bron", "datapeildatum",
 ]
 
@@ -46,7 +47,9 @@ def csv_rij(p: dict) -> dict:
     r = {}
     for k in KOLOMMEN:
         v = p.get(k, "")
-        if k in JANEE_KOLOMMEN:
+        if k == "onbekende_criteria":  # VA-108: onbekend levert 0 punten, maar wordt apart vastgelegd
+            v = [r["label"] for r in p.get("score_opbouw", []) if r.get("zekerheid") == "onbekend"]
+        if k in JANEE_KOLOMMEN or k == "handmatige_controle":
             v = janee(p.get(k, False))  # VA-79: nooit Pythons True/False in de CSV
         elif isinstance(v, list):
             v = " | ".join(str(x) for x in v)
@@ -112,7 +115,7 @@ def main() -> int:
     n_uitgesloten = sum(p["eerder_geselecteerd"] for p in panden)
 
     actief = [p for p in panden if not p["uitgesloten"]]
-    in_cat = [p for p in actief if p["categorieen"]]
+    in_cat = [p for p in actief if in_voorraad(p, cfg)]  # VA-108: A-E of genoeg punten
 
     print(f"\n{'=' * 78}")
     print(f"TECHNISCHE VOORRAAD - {label.upper()}")
@@ -120,7 +123,7 @@ def main() -> int:
     print(f"Verblijfsobjecten ingelezen : {nl_tal(sum(p['aantal_vbo'] for p in panden))}")
     print(f"Unieke BAG-panden           : {nl_tal(len(panden))}")
     print(f"Uitgesloten                 : {nl_tal(len(panden) - len(actief))}")
-    print(f"Binnen categorie A-E        : {nl_tal(len(in_cat))}")
+    print(f"In de voorraad (A-E of score): {nl_tal(len(in_cat))}")
 
     print(f"\n{'Categorie':<12} {'Aantal':>8}   Omschrijving")
     print("-" * 78)

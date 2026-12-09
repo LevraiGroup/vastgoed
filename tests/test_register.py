@@ -205,7 +205,8 @@ class TestLandelijk(TijdelijkeMap):
         mock.patch.object(selectie, "stroom_panden",
                           lambda *a, **k: (copy.deepcopy(p) for p in self.panden)).start()
         self.addCleanup(mock.patch.stopall)
-        self.cfg = cfg_met(werklijst_max=6, werklijst_min=1, werklijst_aandeel_overig=0.5)
+        # Drempel 8: deze nagemaakte panden scoren 9 tot 18 (de registermechaniek, niet de v1.1-score).
+        self.cfg = cfg_met(werklijst_max=6, werklijst_min=1, werklijst_aandeel_overig=0.5, score_min_voor_werklijst=8)
         self.cfg["doelgebied"]["nederland"] = True
 
     def draai(self, cfg=None):
@@ -265,6 +266,9 @@ class TestDelftMaanden(unittest.TestCase):
     def setUpClass(cls):
         cls.cfg = delft_basis(selectie.load_config())
         cls.cfg["doelgebied"]["nederland"] = False
+        # VA-108: Delft zonder labels haalt de drempel van 40 met 2 panden; de registermechaniek over drie
+        # maanden vraagt er meer dan 1.500, dus deze tests draaien op drempel 28 (10.117 geschikte panden).
+        cls.cfg["drempels"]["score_min_voor_werklijst"] = 28
         with contextlib.redirect_stdout(io.StringIO()):
             cls.panden = selectie.verwerk(["Delft"], cls.cfg, "Delft", snapshot="vbo_delft.json")
 

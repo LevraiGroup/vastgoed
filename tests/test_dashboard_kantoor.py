@@ -54,7 +54,7 @@ def snap(woonplaats, datum):
 class Kantoor(unittest.TestCase):
     def setUp(self):
         self.panden = [pand(1, 12), pand(2, 8), pand(3, 5),
-                       pand(4, 9, uitgesloten=True), pand(5, 10, categorieen=())]
+                       pand(4, 9, uitgesloten=True), pand(5, 6, categorieen=())]  # VA-108: zonder categorie en onder de drempel
 
     def test_delft_augustus(self):
         bron = [snap("Delft", "2026-08-04")]
@@ -200,7 +200,7 @@ class BouwPayload(unittest.TestCase):
         self.assertIn("niet leesbaar", payload["bron_reden"])
 
     def test_nul_leads(self):
-        self._schrijf([pand(1, 9, uitgesloten=True), pand(2, 9, categorieen=())])
+        self._schrijf([pand(1, 9, uitgesloten=True), pand(2, 6, categorieen=())])
         payload = bd.bouw_payload()
         self.assertEqual(payload["leads"], [])
         self.assertEqual(payload["kantoor"]["controle"]["totaal"], 0)
@@ -320,7 +320,7 @@ class Teksten(unittest.TestCase):
 
     def setUp(self):
         self.panden = [pand(1, 12), pand(2, 8), pand(3, 5),
-                       pand(4, 9, uitgesloten=True), pand(5, 10, categorieen=())]
+                       pand(4, 9, uitgesloten=True), pand(5, 6, categorieen=())]  # VA-108: zonder categorie en onder de drempel
 
     def bel(self, k):
         return {wie: (r["s"], r["bel"]) for wie, r in k["tekst"].items() if wie != "chef"}
@@ -472,12 +472,12 @@ class EchteDelftCijfers(unittest.TestCase):
         self.assertEqual(k["ingest"]["vbo"], 61993)
         self.assertEqual(k["selectie"]["panden"], 24008)
         self.assertEqual(k["selectie"]["a_e"], 2346)
-        self.assertEqual(k["selectie"]["werklijst"], 1668)
+        self.assertEqual(k["selectie"]["werklijst"], 2)  # VA-108: v1.1-score, Delft zonder labels
         self.assertEqual(k["selectie"]["werklijst"], int(payload["kpi"][3]["v"].replace(".", "")))
         self.assertEqual(k["controle"]["totaal"], len(payload["leads"]))
         self.assertEqual(k["ingest"]["bron"], payload["bron"])
         # De regels zoals Levrai ze op de pagina leest.
-        self.assertEqual(k["tekst"]["selectie"]["bel"], "1.668 panden op de werklijst")
+        self.assertEqual(k["tekst"]["selectie"]["bel"], "2 op de werklijst: onder de gebruikelijke 200–500")
         self.assertEqual(k["tekst"]["verrijking"]["bel"], "Geen extra bron actief")
         self.assertEqual(k["tekst"]["controle"]["bel"],
                          f"{len(payload['leads'])} panden wachten op visuele controle")

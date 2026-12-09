@@ -137,31 +137,43 @@ uitsluitingen:
   modern_complex_vbo_min: 16
   modern_complex_bouwjaar_vanaf: 1990
 
-# --- Sectie 4: instelbare leadscore ---
+# --- Sectie 4: leadscore 0–100 (Levrai-briefing v1.1, sectie 05; Ayman 2026-12-08, VA-108) ---
+# leadscore = som van de punten voor aangetoonde criteria. Onbekend levert 0 punten op, maar staat per pand
+# apart in de score-opbouw. Geen automatische uitsluiting alleen wegens ontbrekende data.
 score:
-  winkel_plus_wonen: 5
-  bedrijf_kantoor_plus_wonen: 4
-  vbo_3_tot_10: 3
-  bouwjaar_voor_1940: 3
-  opp_200_800: 3
-  min_3_adressen: 2
-  groot_opp_1_2_eenheden: 3
-  opvallende_functiecombinatie: 2
-  # Kwalificatie-signalen (staat / leegstand / verkoophistorie)
-  # Buiten gebruik en verbouwing zijn APARTE BAG-statussen met verschillende betekenis:
-  # leegstaand = duidelijke kans; verbouwing = mogelijk al in ontwikkeling. Vandaar
-  # twee losse signalen met eigen gewicht.
-  buiten_gebruik_bag: 4                  # GRATIS uit BAG: leegstaand / buiten gebruik
-  verbouwing_bag: 2                      # GRATIS uit BAG: in verbouwing
-  slecht_of_ontbrekend_energielabel: 2   # RVO EP-online (gratis, wel key)
-  recent_gebouwd_of_vernieuwd: -4
-  groot_appartementencomplex: -5
-  # Som van alle positieve signalen (A/B onderling uitsluitend; vbo_3_tot_10 en
-  # groot_opp_1_2_eenheden onderling uitsluitend). Rauwe leadscore -> /100-index.
-  schaal_max: 26
+  woonfunctie: 15                 # minstens één verblijfsobject met woonfunctie (BAG, geverifieerd)
+  leegstand: 20                   # bevestigde leegstand
+  leegstand_bag_telt: true        # BAG 'buiten gebruik' telt als leegstand, gemarkeerd als indicatief
+  energielabel_slecht: 10         # label uit bronnen.energielabel.slechte_labels (EP-Online); geen label = onbekend
+  bouwjaar:                       # eerste regel waarvan het bouwjaar onder 'tot' ligt; later of onbekend = 0
+    - {tot: 1945, punten: 10}
+    - {tot: 1970, punten: 8}
+    - {tot: 1991, punten: 5}
+  eigendom_lang: 10               # eigendom langer dan eigendom_jaren (Kadaster): nog geen bulkbron, dus onbekend
+  eigendom_jaren: 15
+  oppervlakte_klein: 5            # totale gebruiksoppervlakte van het pand hooguit oppervlakte_max m²
+  oppervlakte_max: 300
+  renovatiepotentie: 10           # nog geen bron: onbekend
+  splitsing_transformatie: 10     # nog geen bron: onbekend
+  courante_locatie: 10            # in een van de drempels.aantal_grote_gemeenten (CBS), indicatief
+  schaal_max: 100                 # som van alle maxima hierboven; moet 100 blijven
+
+# Klassen (briefing v1.1): de eerste regel waarvan de leadscore 'vanaf' haalt.
+klassen:
+  - {vanaf: 85, klasse: "A+", actie: "Direct beoordelen voor acquisitie"}
+  - {vanaf: 70, klasse: "A", actie: "Hoge acquisitieprioriteit"}
+  - {vanaf: 55, klasse: "B", actie: "Nader onderzoeken"}
+  - {vanaf: 40, klasse: "C", actie: "Opslaan in database"}
+  - {vanaf: 0, klasse: "D", actie: "Lage prioriteit"}
+
+# Betrouwbaarheid = som van de gewichten van de geverifieerde criteria (indicatief telt niet mee), in procent.
+# Een pand in een van deze klassen met minder betrouwbaarheid dan 'handmatig_onder' krijgt 'handmatige controle'.
+betrouwbaarheid:
+  handmatig_bij_klassen: ["A+", "A"]
+  handmatig_onder: 50
 
 drempels:
-  score_min_voor_werklijst: 8
+  score_min_voor_werklijst: 40   # klasse C en hoger (VA-108, R6)
   werklijst_min: 200
   werklijst_max: 500
   # Alleen voor doelgebied Nederland (VA-37): de werklijst komt vooral uit de grootste gemeenten
@@ -180,11 +192,11 @@ bronnen:
     # EP_ONLINE_API_KEY (alleen op Railway); python ep_online.py koppel zet de labels per snapshot in 'map'.
     actief: true                # true = elk pand krijgt zijn label; zonder labelbestand stopt de run dan
     telt_mee: true              # true = het label telt mee in de score (VA-101, Ayman 2026-11-19). Uit: geen score verschuift
-    telt_mee_vanaf: "2026-12"   # JJJJ-MM: pas vanaf de snapshot van deze maand telt de +2; de geleverde lijst van november blijft (Ayman 2026-11-19). Leeg = meteen
+    telt_mee_vanaf: ""          # JJJJ-MM; leeg = meteen. Was "2026-12"; Ayman 2026-12-08 koos de v1.1-score meteen (VA-108)
     map: "data/energielabel"    # maand-zip en energielabel_<snapshot>.sqlite; relatief aan deze map, of absoluut. Op Railway: /data/energielabel (README)
     api_url: "https://public.ep-online.nl/api/v5"
     api_key: ""                 # alleen voor verrijk.py per adres; blijft leeg in git. De bulk gebruikt EP_ONLINE_API_KEY
-    slechte_labels: ["E", "F", "G"]
+    slechte_labels: ["D", "E", "F", "G"]   # briefing v1.1: D t/m G
     max_bevragingen: 2000       # veiligheidsplafond per run in API-modus
 
 # === BETAALDE BRONNEN (VA-54) ======================================================

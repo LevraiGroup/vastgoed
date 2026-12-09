@@ -15,7 +15,8 @@ import build_dashboard as bd  # noqa: E402
 
 DELFT_PANDEN = bd.DATA / "panden_delft.json"
 NL_PANDEN = bd.DATA / "panden_nederland.json"
-LANDELIJK = {"gemeentecode": "0503", "gemeente": "Delft", "grote_gemeente": "nee"}  # VA-37 crit. 2
+LANDELIJK = {"gemeentecode": "0503", "gemeente": "Delft", "grote_gemeente": "nee",  # VA-37 crit. 2
+             "courante_locatie": False}  # VA-108: alleen de landelijke route kent de gemeente
 MET_LABEL = {"energielabel": "F", "energielabel_registratiedatum": "2021-03-04"}  # VA-58, alleen als het aan staat
 VERBODEN = re.compile(r"\b(None|null|undefined|NaN|nan|True|False|true|false)\b|^\[\]$|^\{\}$")
 
@@ -31,7 +32,8 @@ def pand(**extra):
          "aantal_per_functie": {"woon": 2}, "totale_oppervlakte": 1287.4,
          "x": 84249.364, "y": 447967.176, "vbo_statussen": ["Verblijfsobject in gebruik"],
          "uitsluitredenen": [], "uitgesloten": False, "categorieen": ["C"], "pandcategorie": "C",
-         "leadscore": 11, "score100": 42, "score_opbouw": [], "selectiereden": "3 adressen",
+         "leadscore": 11, "score100": 42, "score_opbouw": [],
+         "klasse": "D", "klasse_actie": "Lage prioriteit", "betrouwbaarheid": 40, "handmatige_controle": False, "selectiereden": "3 adressen",
          "bron": "PDOK BAG WFS v2_0", "datapeildatum": "2026-08-04", "visuele_controle": False,
          "beoordeling": "", "eerder_geselecteerd": False, "laatst_beoordeeld": ""}
     p.update(LANDELIJK)  # een landelijk record: de 34 velden van Delft plus de drie van VA-37

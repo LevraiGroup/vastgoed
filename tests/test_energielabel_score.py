@@ -1,4 +1,4 @@
-"""VA-101: het energielabel in de score (+2 voor E, F, G of geen label), en telt_mee_vanaf (Ayman 2026-11-19)."""
+"""VA-101/VA-108: het energielabel in de v1.1-score (+10 voor D t/m G; geen label is onbekend), en telt_mee_vanaf."""
 import copy
 import unittest
 
@@ -17,51 +17,53 @@ def pand(label, peil="2026-12-01"):
 
 
 class EnergielabelPunten(unittest.TestCase):
-    def test_e_f_g_en_geen_label_krijgen_de_punten(self):
-        for label in ("E", "F", "G", None):
-            status, behaald, _, punten = selectie._sig_energielabel(pand(label), cfg())
-            self.assertEqual((status, behaald), ("behaald", True), label)
-            self.assertEqual(punten, 2)
+    def test_d_t_m_g_krijgen_de_punten(self):
+        for label in ("D", "E", "F", "G"):
+            punten, zekerheid, _ = selectie._energielabel(pand(label), cfg())
+            self.assertEqual((punten, zekerheid), (10, "geverifieerd"), label)
 
-    def test_a_tot_d_krijgen_niets(self):
-        for label in ("A+++", "A", "B", "C", "D"):
-            status, behaald, _, _ = selectie._sig_energielabel(pand(label), cfg())
-            self.assertEqual((status, behaald), ("niet", False), label)
+    def test_a_tot_c_krijgen_niets(self):
+        for label in ("A+++", "A", "B", "C"):
+            punten, zekerheid, _ = selectie._energielabel(pand(label), cfg())
+            self.assertEqual((punten, zekerheid), (0, "geverifieerd"), label)
 
-    def test_onbekend_blijft_inactief(self):
-        status, behaald, _, _ = selectie._sig_energielabel({"datapeildatum": "2026-12-01"}, cfg())
-        self.assertEqual((status, behaald), ("inactief", False))
+    def test_geen_label_is_onbekend(self):
+        punten, zekerheid, uitleg = selectie._energielabel(pand(None), cfg())
+        self.assertEqual((punten, zekerheid), (0, "onbekend"))
+        self.assertIn("nader onderzoeken", uitleg)
+
+    def test_bron_niet_gedraaid_is_onbekend(self):
+        self.assertEqual(selectie._energielabel({"datapeildatum": "2026-12-01"}, cfg())[:2], (0, "onbekend"))
 
     def test_telt_mee_uit_verschuift_niets(self):
-        status, behaald, uitleg, _ = selectie._sig_energielabel(pand("G"), cfg(telt_mee=False))
-        self.assertEqual((status, behaald), ("inactief", False))
+        punten, zekerheid, uitleg = selectie._energielabel(pand("G"), cfg(telt_mee=False))
+        self.assertEqual((punten, zekerheid), (0, "onbekend"))
         self.assertIn("telt nog niet mee", uitleg)
 
-    def test_schaal_max_blijft_26(self):
-        self.assertEqual(selectie.load_config()["score"]["schaal_max"], 26)
+    def test_schaal_max_is_100(self):
+        self.assertEqual(selectie.load_config()["score"]["schaal_max"], 100)
 
 
 class TeltMeeVanaf(unittest.TestCase):
     def test_voor_de_ingangsmaand_telt_het_niet(self):
-        status, behaald, uitleg, _ = selectie._sig_energielabel(pand("G", "2026-11-01"), cfg(vanaf="2026-12"))
-        self.assertEqual((status, behaald), ("inactief", False))
+        punten, _, uitleg = selectie._energielabel(pand("G", "2026-11-01"), cfg(vanaf="2026-12"))
+        self.assertEqual(punten, 0)
         self.assertIn("telt mee vanaf december 2026", uitleg)
 
     def test_vanaf_de_ingangsmaand_telt_het(self):
         for peil in ("2026-12-01", "2027-01-01"):
-            status, behaald, _, _ = selectie._sig_energielabel(pand("G", peil), cfg(vanaf="2026-12"))
-            self.assertEqual((status, behaald), ("behaald", True), peil)
+            self.assertEqual(selectie._energielabel(pand("G", peil), cfg(vanaf="2026-12"))[0], 10, peil)
 
     def test_leeg_telt_meteen(self):
-        status, _, _, _ = selectie._sig_energielabel(pand("F", "2026-11-01"), cfg(vanaf=""))
-        self.assertEqual(status, "behaald")
+        self.assertEqual(selectie._energielabel(pand("F", "2026-11-01"), cfg(vanaf=""))[0], 10)
 
     def test_verkeerde_maand_stopt(self):
         with self.assertRaises(ValueError):
-            selectie._sig_energielabel(pand("F"), cfg(vanaf="december"))
+            selectie._energielabel(pand("F"), cfg(vanaf="december"))
 
-    def test_de_gecommitte_config_begint_in_december(self):
-        self.assertEqual(selectie.telt_mee_vanaf(selectie.load_config()), "2026-12")
+    def test_de_gecommitte_config_telt_meteen(self):
+        # Ayman 2026-12-08 koos de v1.1-score meteen (VA-108); "2026-12" is daarmee vervallen.
+        self.assertEqual(selectie.telt_mee_vanaf(selectie.load_config()), "")
 
 
 if __name__ == "__main__":
