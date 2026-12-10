@@ -287,10 +287,12 @@ class FocusNaSluiten(unittest.TestCase):
 
     def test_ongedaan_maken_alleen_van_dit_pand(self):
         js = blok()
-        self.assertIn('const b = el("bwStatus") && el("bwStatus").querySelector(".bw-ongedaan");', js)
-        self.assertIn("return b && b.dataset.pand === String(id) ? b : null; };", js)
+        # VA-113: boven de werklijst, of in de top 20 als de knop daar stond; alleen die van dit pand.
+        self.assertIn('const ongedaanVoor = id => [el("bwStatus"), el("topStatus")].map(r => r && r.querySelector(".bw-ongedaan"))', js)
+        self.assertIn(".find(b => b && b.dataset.pand === String(id)) || null;", js)
         self.assertIn("b.dataset.pand = id;", js)
-        self.assertIn('const ongedaan = status(el("bwStatus"), tekst, terug, d.id);', js)
+        self.assertIn('const lijst = (inTop && el("topStatus")) || el("bwStatus"), hier = inPand ? dlg.s : lijst;', js)
+        self.assertIn('const ongedaan = status(lijst, tekst, terug, d.id);', js)
         self.assertIn("if (inPand) status(dlg.s, tekst, terug, d.id);", js)
 
     def test_ongedaan_maken_na_sluiten(self):
