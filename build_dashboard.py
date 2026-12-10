@@ -1236,6 +1236,41 @@ def met_planning(payload: dict, cfg: dict, vandaag: date | None = None) -> dict:
     return {**payload, "planning": pl, "planning_waarschuwingen": let}
 # --------------------------------------------------------------- einde planning (VA-86)
 
+# --------------------------------------------------------------- de top 20 bovenaan de werklijst (VA-113)
+# Ayman 12-10: "20 leads bovenaan, en pas weg 1 wanneer het wel/niet bewaard of verbegd word". De server houdt de
+# top bij (top20.py, GET /api/top, VA-112); de pagina toont hem als eigen blok boven de rest van de werklijst.
+# {n} is 'grootte' (titel) of 'per_dag' (op) uit het antwoord van de server; nooit de grootte van de werklijst
+# (VA-102). Kopij: Ada 12-10; Lumi mag bijschaven.
+TOP_TEKST = {
+    "titel": "Top {n}",
+    "zin": "Begin hier: de best scorende leads die nog niet bewaard of verborgen zijn. Druk bij een lead op Bewaar "
+           "of Verberg, dan schuift de volgende door.",
+    "op": "De {n} leads van vandaag zijn op. Morgen schuiven er weer nieuwe door.",
+    "op.leeg": "Je hebt alle leads van vandaag bewaard of verborgen. Morgen staan hier weer nieuwe.",
+    "leeg": "Er staan nu geen leads klaar die nog niet bewaard of verborgen zijn.",
+    "verrijkt.niet": "Nog niet verrijkt",
+    "verrijkt.niet.tip": "De Kadastergegevens van dit pand zijn nog niet opgehaald.",
+    "buiten": "Staat niet meer op de werklijst van deze maand.",
+}
+
+
+def top_blok() -> dict:
+    """Wat het script van de top 20 nodig heeft: alleen zijn teksten. De leads zelf komen van de server."""
+    return {"tekst": dict(TOP_TEKST)}
+
+
+TOP_HTML = (
+    '\n        <!-- TOP 20 (VA-113) -->\n'
+    '        <section class="top-blok" id="top20" aria-labelledby="t-top20" hidden>\n'
+    '          <div class="top-kop"><h3 id="t-top20"></h3><p class="top-zin"></p></div>\n'
+    '          <p class="top-melding" id="topMelding" hidden></p>\n'
+    '          <div class="bw-status top-status" id="topStatus" role="status"></div>\n'
+    '          <div class="grid" id="topLeads"></div>\n'
+    '        </section>\n'
+    '        <!-- einde TOP 20 -->')
+# --------------------------------------------------------------- einde top 20 (VA-113)
+
+
 # --------------------------------------------------------------- slot op de werklijst (VA-96)
 # Ayman: "een lock ... dat er maar 5 panden getoond worden en die andere achter de verborgen slot scherm met
 # text (data link aan zetten)", omdat hij eerst betaling wil. Een visueel slot, op zijn besluit ("statisch
@@ -2966,6 +3001,24 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
   .slot-tekst b{display:block;margin-bottom:2px;font-size:16px;color:var(--ink)}
   @media (max-width:900px){ .slot-kaart:nth-child(n+2){display:none} }
   /* ===================== einde SLOT ===================== */
+  /* ===================== TOP 20 (VA-113): een eigen blok boven de rest van de werklijst ===================== */
+  .top-blok{margin:0 0 22px;padding:16px 18px 18px;border-radius:14px;border:1px solid var(--ring);
+    background:color-mix(in srgb,var(--s1) 6%,var(--surface));box-shadow:var(--shadow)}
+  .top-blok[hidden]{display:none}
+  .top-kop h3{margin:0 0 4px;font-size:16px;font-weight:700}
+  .top-zin{margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--ink-2);max-width:72ch}
+  .top-melding{margin:0 0 12px;padding:10px 14px;border-radius:9px;font-size:13.5px;color:var(--ink);
+    background:var(--surface-2);border:1px solid var(--ring)}
+  .top-melding[hidden]{display:none}
+  .top-status{margin:0 0 12px;font-size:12.5px}
+  .top-status:empty{margin:0}
+  /* Smal: geen kader, zodat de kaarten even breed zijn als in de werklijst (anders past de rij van vier cijfers niet). */
+  @container wl (max-width:599.98px){
+    .top-blok{padding:0 0 18px;border:0;border-bottom:1px solid var(--grid);border-radius:0;background:none;box-shadow:none}
+  }
+  .top-vv{display:inline-flex;align-self:flex-start;width:max-content;max-width:100%;font-size:11px;font-weight:650;
+    padding:2px 8px;border-radius:999px;color:var(--ink-2);background:var(--surface-2);border:1px dashed var(--muted)}
+  /* ===================== einde TOP 20 ===================== */
   /* ===================== einde WERKLIJST ===================== */
 </style>
 </head>
@@ -3064,7 +3117,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
         <h2 class="titel" id="t-__LIJST__">__KOP_LIJST_TITEL__</h2>
         <p class="kop-zin">__KOP_LIJST_ZIN__</p>
       </header>
-      <div class="wl">
+      <div class="wl">__TOP__
         __FILTER__
         <!-- BEWAREN EN VERBERGEN (VA-90) -->
         <div class="bw-balk" id="bwBalk">
@@ -3336,10 +3389,19 @@ if(PAYLOAD.bron===null){
 // (VA-39); een pand heeft in 'ob' alleen de nummers van zijn regels.
 const CRIT = PAYLOAD.criteria || [];
 const opbouw = d => (d.ob || []).map(i => { const [label, punten, status, detail] = CRIT[i]; return {label, punten, status, detail}; });
-function opbouwHTML(d){
+// r (VA-113): het item van dit pand uit /api/top, of niets. Dan telt wat de server rekende: zijn leadscore, klasse
+// en betrouwbaarheid, en de regel 'Eigendom langer dan 15 jaar' uit een bewaard Kadaster-antwoord (VA-111). De
+// pagina rekent zelf niets na; zonder r staat er wat de werklijst van deze maand zegt. 'Handmatige controle' komt
+// van de server als die het meestuurt; anders alleen uit de werklijst zolang klasse en betrouwbaarheid gelijk zijn.
+function opbouwHTML(d, r){
   const cls={behaald:"ok",niet:"miss",aftrek:"neg",inactief:"off"};
   const ic={behaald:"✓",niet:"✕",aftrek:"▼",inactief:"○"};
-  const rows=opbouw(d).map(it=>{
+  const e=r&&r.eigendom&&cls[r.eigendom.status]?r.eigendom:null;
+  const heeft=v=>v!=null&&v!=="";
+  const raw=r&&heeft(r.leadscore)?r.leadscore:d.raw, kl=r&&heeft(r.klasse)?r.klasse:d.kl, bt=r&&heeft(r.betrouwbaarheid)?r.betrouwbaarheid:d.bt;
+  const hc=!r?d.hc:typeof r.handmatige_controle==="boolean"?r.handmatige_controle:String(kl)===String(d.kl)&&String(bt)===String(d.bt)&&d.hc;
+  const vrij=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);   // tekst van de server
+  const rows=opbouw(d).map(it=>e&&it.label===e.label?{label:it.label,punten:vrij(e.punten),status:e.status,detail:vrij(e.detail)}:it).map(it=>{
     let pts;
     if(it.status==="behaald") pts=`+${it.punten}`;
     else if(it.status==="aftrek") pts=`${it.punten}`;
@@ -3351,10 +3413,10 @@ function opbouwHTML(d){
       <span class="cp">${pts}</span></li>`;
   }).join("");
   return `<details class="brk"><summary>Score-opbouw
-      <em>${d.raw} van ${BUDGET} punten${d.kl?` · klasse ${d.kl}`:""}</em>
+      <em>${vrij(raw)} van ${BUDGET} punten${kl?` · klasse ${vrij(kl)}`:""}</em>
       <span class="caret">▾</span></summary>
     <ul>${rows}</ul>
-    <div class="brkfoot">Leadscore <b>${d.raw}/100</b>${d.kl?`, klasse <b>${d.kl}</b>`:""}${d.bt!=null?` · betrouwbaarheid <b>${d.bt}%</b>`:""}${d.hc?" · <b>handmatige controle</b>":""}.
+    <div class="brkfoot">Leadscore <b>${vrij(raw)}/100</b>${kl?`, klasse <b>${vrij(kl)}</b>`:""}${bt!=null?` · betrouwbaarheid <b>${vrij(bt)}%</b>`:""}${hc?" · <b>handmatige controle</b>":""}.
       Grijze criteria (○) zijn onbekend: ze leveren nog geen punten op.</div>
   </details>`;
 }
@@ -3680,7 +3742,8 @@ function openPand(d, opener) {
   pandVanBewaard = !!(opener && opener.closest && opener.closest("#bewaard"));
   document.getElementById("pandTitel").textContent = det.titel;
   document.getElementById("pandSub").textContent = `${d.p} ${d.wp} · BAG ${d.id}`;
-  document.getElementById("pandScore").innerHTML = `<b>${d.s100}</b><small>/100</small>`;
+  const inTop = TOP.item(d.id);   // VA-113: in de top 20 telt wat de server rekende (ook VA-111), anders de werklijst
+  document.getElementById("pandScore").innerHTML = `<b>${inTop ? TOP.score(inTop, d) : d.s100}</b><small>/100</small>`;
   const romp = document.getElementById("pandRomp"); romp.textContent = "";
   romp.appendChild(BW.rij(d, true));   // VA-90: Bewaar en Verberg, ook hier
   const loc = locatie(det.loc);
@@ -3713,7 +3776,7 @@ function openPand(d, opener) {
     dl.append(maak("dt", null, VELDEN[i]), dd);
   });
   romp.appendChild(dl);
-  const ob = maak("div", "pand-opbouw"); ob.innerHTML = opbouwHTML(d); ob.querySelector("details").open = true;
+  const ob = maak("div", "pand-opbouw"); ob.innerHTML = opbouwHTML(d, inTop); ob.querySelector("details").open = true;
   romp.appendChild(ob);
   pandDlg.showModal(); romp.scrollTop = 0;
   document.getElementById("pandSluit").focus();
@@ -3756,6 +3819,7 @@ const BW = (() => {
   let stand = {}, werkt = false, tonen = false, dlg = null, server = false;
   const S = PAYLOAD.bewaar.server || {}, API = "/api/panden";
   const luisteraars = [], alleLuisteraars = [], rijen = new Map();   // per pand-ID de knoppenrij van zijn kaart
+  const opgeslagen = [];   // VA-113: wie wil weten dat de server een wijziging heeft (de top 20 vraagt dan opnieuw)
   function lees() {
     try { const r = JSON.parse(localStorage.getItem(SLEUTEL) || "null");
       stand = r && r.v === VORM && r.panden && typeof r.panden === "object" ? r.panden : {}; } catch (e) { stand = {}; }
@@ -3794,7 +3858,8 @@ const BW = (() => {
     schrijf(); overal(true);
     [el("bwStatus"), el("bwBewaardStatus"), dlg && dlg.s].forEach(r => { if (r && r.isConnected) r.textContent = S.fout; });
   }
-  function bewaarOpServer(id, oud) { stuur([{id, waarde: stand[id] || null}]).then(ok => { if (!ok) mislukt(id, oud); }); }
+  function bewaarOpServer(id, oud) { stuur([{id, waarde: stand[id] || null}]).then(ok => { if (!ok) mislukt(id, oud);
+    else if (server) opgeslagen.forEach(f => f(id)); }); }
   function haal() {
     if (typeof fetch !== "function") return Promise.resolve(null);
     return fetch(API, {credentials: "same-origin", cache: "no-store"})
@@ -3905,7 +3970,9 @@ const BW = (() => {
   }
   const weg = r => D["status.verborgen"].replace("{datum}", () => datum(r));   // "… is verborgen tot <datum>" (VA-97)
   function druk(d, soort, b) {
-    const inPand = !!b.closest("#pand"), hier = inPand ? dlg.s : el("bwStatus");
+    const inPand = !!b.closest("#pand"), inTop = !inPand && !!b.closest("#top20");   // VA-113: een kaart in de top 20
+    const lijst = (inTop && el("topStatus")) || el("bwStatus"), hier = inPand ? dlg.s : lijst;
+    [el("bwStatus"), el("topStatus")].forEach(r => { if (r && r !== lijst) r.textContent = ""; });   // één regel spreekt
     const vanB = inPand && pandVanBewaard;   // VA-91: 'Open pand' vanaf Bewaarde panden; de regel daar zegt het ook
     if (!werkt) { status(hier, T.geen_opslag); return; }
     const uit = zet(d, soort);
@@ -3916,7 +3983,7 @@ const BW = (() => {
     const terug = () => { herstel(d, uit.oud);
       const t = (uit.oud ? (uit.oud.stand === "verborgen" ? weg(uit.oud) : vanB ? T["pagina.status.terug"] : T["status.bewaard"])
         : T["status.terug"]).replace("{adres}", () => adres(d));
-      [el("bwStatus"), vanB ? el("bwBewaardStatus") : null, dlg && dlg.d.id === d.id ? dlg.s : null].forEach(s => s && status(s, t));
+      [lijst, vanB ? el("bwBewaardStatus") : null, dlg && dlg.d.id === d.id ? dlg.s : null].forEach(s => s && status(s, t));
       // Focus naar de knop die je nu ziet: in 'Open pand' zolang het open is, anders op de kaart (een gesloten
       // venster houdt zijn knoppen in de pagina, maar die kunnen geen focus krijgen), anders de werklijst.
       const ziet = x => x && x.isConnected && (!x.closest("dialog") || x.closest("dialog").open);
@@ -3925,11 +3992,12 @@ const BW = (() => {
       const opPagina = vanB && !(k && k === dlg.r) ? document.querySelector(`#bwpLijst li[data-pand="${CSS.escape(String(d.id))}"] .bw-bewaar`) : null;
       if (vanB && !opPagina && !(k && k === dlg.r)) { el("bewaard").focus(); return; }
       const f = opPagina || (k && k.querySelector(soort === "bewaard" ? ".bw-bewaar" : ".bw-weg")); (f || lijstDeel()).focus(); };
-    const ongedaan = status(el("bwStatus"), tekst, terug, d.id);
+    const ongedaan = status(lijst, tekst, terug, d.id);
     if (inPand) status(dlg.s, tekst, terug, d.id);
     if (vanB) status(el("bwBewaardStatus"), tekst, terug, d.id);
-    // Een kaart die verdwijnt, neemt de focus niet mee: die gaat naar Ongedaan maken.
-    else if (!b.isConnected && ongedaan) ongedaan.focus();
+    // Een kaart die verdwijnt, neemt de focus niet mee: die gaat naar Ongedaan maken. Uit de top 20 verdwijnt hij
+    // altijd (hij staat dan verderop in de werklijst, of nergens).
+    else if ((inTop || !b.isConnected) && ongedaan) ongedaan.focus();
   }
   function werkBalk() {
     if (!balk) return;
@@ -3955,8 +4023,8 @@ const BW = (() => {
       b.addEventListener("click", () => { tonen = true; overal(true); el("bwToon").focus(); }); }   // daarna: "Verberg ze weer"
     b.textContent = T[m === 1 ? "toon.een" : "toon"];
   }
-  const ongedaanVoor = id => { const b = el("bwStatus") && el("bwStatus").querySelector(".bw-ongedaan");
-    return b && b.dataset.pand === String(id) ? b : null; };
+  const ongedaanVoor = id => [el("bwStatus"), el("topStatus")].map(r => r && r.querySelector(".bw-ongedaan"))
+    .find(b => b && b.dataset.pand === String(id)) || null;   // VA-113: ook die van de top 20
   const lijstDeel = () => (balk && balk.closest("section")) || el("inhoud");
   // Na het sluiten van 'Open pand' zonder zijn kaart of rij (VA-61, Lumi VA-91 §9): Ongedaan maken van dit pand
   // waar het vandaan kwam, en anders dat deel zelf. Nooit <body>.
@@ -3981,7 +4049,7 @@ const BW = (() => {
   // VA-91: wat de pagina Bewaarde panden nodig heeft. bewaarde(): [id, opgeslagen object] van elk bewaard pand.
   const bewaarde = () => Object.keys(stand).filter(id => stand[id] && stand[id].stand === "bewaard").map(id => [id, stand[id]]);
   return {rij, ververs: werkRij, zichtbaar, aantalWeg, op: f => luisteraars.push(f), van, leeg, ongedaanVoor, lijstDeel,
-    naSluiten, bewaarde, weg: nietMeerBewaard, opServer: () => server, herstelId: (id, oud) => herstel({id}, oud), status, werkt: () => werkt, opAlles: f => alleLuisteraars.push(f),
+    naSluiten, bewaarde, weg: nietMeerBewaard, opServer: () => server, opOpgeslagen: f => opgeslagen.push(f), herstelId: (id, oud) => herstel({id}, oud), status, werkt: () => werkt, opAlles: f => alleLuisteraars.push(f),
     icoon};   // VA-105: dezelfde SVG-iconen op de pagina Bewaarde panden
 })();
 /* ============================ einde BEWAREN EN VERBERGEN ============================ */
@@ -4252,6 +4320,102 @@ const BWP = (() => {
 })();
 /* ============================ einde BEWAARDE PANDEN ============================ */
 
+/* ============================ TOP 20 (VA-113) ============================
+   Ayman 12-10: "20 leads bovenaan, en pas weg 1 wanneer het wel/niet bewaard of verbegd word". De server houdt de
+   top bij (GET /api/top, VA-112); dit blok toont hem boven de rest van de werklijst, in de volgorde van de server.
+   Bewaar of Verberg haalt een lead er meteen uit (de stand van BW); zodra de server de wijziging heeft, vraagt het
+   blok de top opnieuw en staat de volgende erin, zonder herladen. Antwoordt de server niet (een los bestand, geen
+   inlog, geen opslag), dan blijft het blok weg en is de werklijst zoals hij was. Een kaart bestaat één keer
+   (KAARTEN): hij verhuist tussen het blok en de werklijst, met dezelfde knoppen en luchtfoto. Alle tekst komt uit
+   PAYLOAD.top.tekst (Python); het script vult alleen {n} in. */
+const KAARTEN = new Map();   // per pand-ID zijn kaart, gedeeld door de top 20 en de werklijst
+const kaartVan = d => { if (!KAARTEN.has(d.id)) KAARTEN.set(d.id, kaart(d)); return KAARTEN.get(d.id); };
+// Wat het blok toont, los van de pagina (in Node getest, tests/test_dashboard_top.py). a: het antwoord van
+// /api/top; van(id): "bewaard", "verborgen" of "" in deze pagina. melding: "", "op", "op.leeg" of "leeg".
+function topStand(a, van) {
+  if (!a || !Array.isArray(a.top)) return null;
+  const top = a.top.filter(r => r && /^[0-9]{16}$/.test(String(r.id)) && !van(String(r.id)));
+  const grootte = Number(a.grootte) || 0, perDag = Number(a.per_dag) || 0;
+  const op = a.nog_vandaag === 0 && top.length < grootte;   // vandaag komt er niemand meer bij
+  return {top, grootte, perDag, melding: op ? (top.length ? "op" : "op.leeg") : top.length ? "" : "leeg"};
+}
+const TOP = (() => {
+  const T = (PAYLOAD.top || {}).tekst || {}, blok = document.getElementById("top20"), $ = id => document.getElementById(id);
+  const PER = new Map(LEADS.map(d => [String(d.id), d])), LOS = new Map(), luisteraars = [], SJ = document.createElement("template");
+  let antwoord = null, stand = null, vraag = 0, ids = new Set();
+  const item = id => (stand && stand.top.find(r => String(r.id) === String(id))) || null;
+  const score = (r, d) => Number.isFinite(r.leadscore) ? r.leadscore : d.s100;
+  // Een lead die niet (meer) in de werklijst van deze pagina staat (N7: hij blijft tot hij behandeld is): een
+  // eenvoudige kaart uit wat de server meegeeft, met Bewaar en Verberg en de link naar de BAG-viewer.
+  function losseKaart(r) {
+    const d = {id: String(r.id), a: r.hoofdadres || "", wp: r.woonplaats || "", s100: r.leadscore, cat: [], sig: [],
+               dp: r.datapeildatum || null};
+    LOS.set(d.id, d);
+    const card = maak("div", "card top-los"), boven = maak("div", "card-top"), kern = maak("div", "card-kern");
+    const lbl = maak("span", "bw-label"); lbl.hidden = true;
+    kern.append(maak("div", "addr", d.a), maak("div", "lid", [d.wp, T.buiten].filter(Boolean).join(" · ")), lbl);
+    const sc = maak("div", "score"); sc.append(maak("b", null, Number.isFinite(d.s100) ? String(d.s100) : "–"), maak("small", null, "/100"));
+    const vlak = maak("div", "card-foto"); vlak.append(maak("span", "merk"), maak("span", "melding"));
+    vlak.firstChild.setAttribute("aria-hidden", "true"); kaartFoto(vlak, d);   // geen locatie: het vlak van een kaart zonder foto
+    boven.append(vlak, kern, sc);
+    const voet = maak("div", "foot");
+    if (/^https:\/\//.test(r.bag_viewer_url || "")) {
+      const a = maak("a", "baglink", "Open in BAG-viewer ↗"); a.href = r.bag_viewer_url; a.target = "_blank"; a.rel = "noopener"; voet.append(a); }
+    card.append(boven, BW.rij(d), voet); BW.ververs(d);
+    return card;
+  }
+  // In de top: de cijfers van de server (ook VA-111) en "Nog niet verrijkt" (VA-114, alleen als verrijkt === false).
+  // Erbuiten (r = null): weer zoals de werklijst van deze maand.
+  function kleed(card, d, r) {
+    const sleutel = r ? JSON.stringify([r.leadscore, r.klasse, r.betrouwbaarheid, r.eigendom || null, r.verrijkt]) : "";
+    if ((card.dataset.top || "") === sleutel) return;
+    if (sleutel) card.dataset.top = sleutel; else delete card.dataset.top;
+    if (d.ob) {
+      const s = r ? score(r, d) : d.s100, b = card.querySelector(".score b"), m = card.querySelector(".meter i"), oud = card.querySelector("details.brk");
+      if (b) b.textContent = s;
+      if (m) { m.dataset.w = s; m.style.width = s + "%"; }
+      if (oud) { SJ.innerHTML = opbouwHTML(d, r); const nieuw = SJ.content.firstElementChild; nieuw.open = oud.open; oud.replaceWith(nieuw); }
+    }
+    let vv = card.querySelector(".top-vv");
+    if (r && r.verrijkt === false) {
+      if (!vv) { vv = maak("span", "top-vv", T["verrijkt.niet"]); vv.dataset.tip = T["verrijkt.niet.tip"]; card.querySelector(".card-kern").append(vv); }
+    } else if (vv) vv.remove();
+  }
+  function teken() {
+    const nu = topStand(antwoord, BW.van);
+    if (!nu || !blok) return;
+    stand = nu;
+    const lijst = $("topLeads"), m = $("topMelding"), oud = ids;
+    blok.querySelector("h3").textContent = (T.titel || "").replace("{n}", () => nl(stand.grootte));
+    blok.querySelector(".top-zin").textContent = T.zin || "";
+    m.hidden = !stand.melding; m.textContent = stand.melding ? (T[stand.melding] || "").replace("{n}", () => nl(stand.perDag)) : "";
+    ids = new Set(stand.top.map(r => String(r.id)));
+    oud.forEach(id => { if (ids.has(id)) return; const k = KAARTEN.get(id), d = PER.get(id);
+      if (k) { if (d) kleed(k, d, null); if (k.parentNode === lijst) k.remove(); } });
+    const wil = stand.top.map(r => { const id = String(r.id), d = PER.get(id);
+      if (!d) { if (!KAARTEN.has(id)) KAARTEN.set(id, losseKaart(r)); else BW.ververs(LOS.get(id)); return KAARTEN.get(id); }
+      const k = kaartVan(d); kleed(k, d, r); return k; });
+    let plek = lijst.firstElementChild;   // ter plekke, zoals de werklijst: wat blijft, wordt niet opnieuw opgehangen
+    for (const k of wil) { if (k === plek) plek = plek.nextElementSibling; else lijst.insertBefore(k, plek); }
+    lijst.hidden = !wil.length; blok.hidden = false;
+    if (oud.size !== ids.size || [...ids].some(id => !oud.has(id))) luisteraars.forEach(f => f());   // de werklijst hertekent
+  }
+  function haal() {
+    if (!blok || typeof fetch !== "function") return;
+    const n = ++vraag;   // alleen het laatste antwoord telt
+    fetch("/api/top", {credentials: "same-origin", cache: "no-store"})
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (n === vraag && j && Array.isArray(j.top)) { antwoord = j; teken(); } })
+      .catch(() => {});
+  }
+  BW.opAlles(teken);   // Bewaar of Verberg: meteen uit het blok
+  BW.opOpgeslagen(haal);   // de server heeft het: de volgende schuift door
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) haal(); });
+  haal();
+  return {heeft: id => ids.has(String(id)), item, score, op: f => luisteraars.push(f)};
+})();
+/* ============================ einde TOP 20 ============================ */
+
 /* ============================ WERKLIJST (VA-39, VA-68 t/m VA-70) ============================
    Tot 500 kaarten: de eerste STAP meteen, de volgende pas als je in de buurt scrolt, zodat de
    pagina op een telefoon snel staat. Elke kaart wordt één keer gebouwd en daarna teruggehangen,
@@ -4261,7 +4425,7 @@ const BWP = (() => {
    panden die alle andere filters halen. Sorteren (VA-70) hangt dezelfde kaarten in een andere volgorde. Elke zin komt uit Python (filter_html(), PAYLOAD.filter.tekst); het script
    vult alleen getallen in. De stand staat in het adres, zodat herladen en delen dezelfde lijst geven. */
 (() => {
-  const STAP = 40, wacht = document.querySelector(".schildwacht"), gebouwd = new Map();
+  const STAP = 40, wacht = document.querySelector(".schildwacht"), gebouwd = KAARTEN;   // VA-113: gedeeld met de top 20
   let rij = LEADS, getoond = 0;
   const io = "IntersectionObserver" in window ? new IntersectionObserver(e => {
     if (e.some(x => x.isIntersecting)) { meer(); kijk(); }
@@ -4279,6 +4443,7 @@ const BWP = (() => {
   function kijk() { if (!io) return; io.unobserve(wacht); if (getoond < rij.length) io.observe(wacht); }
   // houd: na Bewaar of Verberg (VA-90) blijven zoveel kaarten staan als er al waren, dus de pagina springt niet.
   function teken(lijst, houd) {
+    lijst = lijst.filter(d => !TOP.heeft(d.id));   // VA-113: wat in de top 20 staat, staat daar en niet nog eens hier
     if (!houd) { rij = lijst; getoond = 0; lb.textContent = ""; meer(); kijk(); return; }
     // Ter plekke: kaarten die blijven, blijven hangen (een kaart die opnieuw wordt opgehangen, vraagt zijn
     // luchtfoto opnieuw op); alleen wat weg moet gaat eruit en wat erbij komt, komt op zijn plaats.
@@ -4303,7 +4468,7 @@ const BWP = (() => {
       if (!r.length && LEADS.length && !vak) { vak = maak("div", "wl-leeg"); vak.append(maak("p")); lb.before(vak); }
       if (vak) { BW.leeg(vak, r.length ? 0 : LEADS.length, false); vak.hidden = r.length > 0; }
       lb.hidden = !r.length; teken(r, houd); };
-    BW.op(() => alles(true)); alles(false); return;
+    BW.op(() => alles(true)); TOP.op(() => alles(true)); alles(false); return;
   }
   const F = PAYLOAD.filter;
   const T = PAYLOAD.filter.tekst, $ = s => wl.querySelector(s);
@@ -4484,6 +4649,7 @@ const BWP = (() => {
   leesAdres();
   werk(false);
   BW.op(() => werk(false, true));   // VA-90: na Bewaar of Verberg; het adres verandert niet
+  TOP.op(() => werk(false, true));   // VA-113: een lead gaat de top 20 in of uit
 })();
 /* ============================ einde WERKLIJST ============================ */
 
@@ -6906,7 +7072,8 @@ def render(payload: dict) -> str:
                "kvk": payload.get("kvk") or kvk_blok(),  # de KVK-knop per pand (VA-56)
                "kadaster": payload.get("kadaster") or kadaster_blok(),  # de Kadaster-knop per pand (VA-83)
                "eigenaar": payload.get("eigenaar") or eigenaar_blok(),  # de eigenaar-knop per pand (Ayman 12-07)
-               "leadadmin": {"tekst": {**LEADS_TEKST, "maxNotitie": leadsmod.MAX_NOTITIE}}}  # de leadadministratie (Ayman 12-03)
+               "leadadmin": {"tekst": {**LEADS_TEKST, "maxNotitie": leadsmod.MAX_NOTITIE}},  # de leadadministratie (Ayman 12-03)
+               "top": top_blok()}  # de top 20 bovenaan de werklijst (VA-113); altijd de teksten van deze code
     tip = payload["peildatum_tip"]
     # Zonder 'pagina' (een payload van vóór VA-39, of een test) de teksten van een gebied als Delft.
     pg = payload.get("pagina") or pagina(
@@ -6925,6 +7092,7 @@ def render(payload: dict) -> str:
             .replace("__FEITEN_CAP__", escape(pg["feiten.cap"]))
             .replace("__LIJST_NAAM__", escape(naam))
             .replace("__LIJST__", lijst)
+            .replace("__TOP__", TOP_HTML if lijst == "werklijst" else "")
             .replace("__FILTER__", filter_html(payload.get("filter"), KAARTFOTO_TEKST["bron"]))
             .replace("__MENU__", menu_html(lijst))
             .replace("__BEWAARD__", bewaard_html(lijst))
