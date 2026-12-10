@@ -437,7 +437,7 @@ class AchterDeBewaker(unittest.TestCase):
 
     def test_de_zeventiende_van_de_week_wordt_geweigerd(self):
         b = self.bewaker(nep())
-        for i in range(16):  # 16 x 296 = 4736 <= 5000 (Ayman 12-09); 17 x 296 = 5032
+        for i in range(27):  # 27 x 296 = 7992 <= 8000 (Ayman 12-10); 28 x 296 = 8288
             self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES, opnieuw=True)[0], 200, i)
         status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES, opnieuw=True)
         self.assertEqual(status, 429)

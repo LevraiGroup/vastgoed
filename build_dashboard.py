@@ -3489,7 +3489,7 @@ const PAND_TEKST = {
   maps: "Open in Google Maps", sv: "Open in Street View", bag: "Open in BAG-viewer",
   open: "Open pand", openLabel: a => `Open pand: alle gegevens van ${a}`,
 };
-/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €50 per
+/* KVK per pand (VA-56): één klik = één POST /api/opzoeken. De server (betaald.py) telt de kosten tegen de €80 per
    week en weigert vóór de call als het niet past. Een uitkomst blijft in deze pagina staan, zodat het venster
    opnieuw openen niets opnieuw vraagt. */
 const KVK = PAYLOAD.kvk || {}, KVK_T = KVK.tekst || {}, KVK_UIT = new Map();
@@ -3541,7 +3541,7 @@ function kvkUitkomst(uit, j, ok) {
       if (a.onvolledig) uit.appendChild(maak("p", null, `KVK noemt er ${n}; hier staan de eerste ${a.vestigingen.length}.`));
     });
   }
-  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €50 op is
+  // Ayman 11-19: geen kosten of restbudget na een opzoeking; alleen een foutmelding als de €80 op is
   // (die komt als j.fout van betaald.py, hierboven).
   if (ok) opgezochtRegel(uit, j, KVK_T);
 }
@@ -6939,7 +6939,7 @@ def zonder_css_uitleg(t: str) -> str:
 
 # VA-56: de KVK-knop in het pandvenster. Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er
 # een bevraging uit". De prijs komt uit config.yaml (betaalde_bronnen.kvk), net als in betaald.py; het
-# weekplafond van 5000 cent staat in betaald.py. Concept van Rex; Lumi mag herschrijven.
+# weekplafond van 8000 cent staat in betaald.py. Concept van Rex; Lumi mag herschrijven.
 KVK_TEKST = {
     "kop": "KVK: welke bedrijven zitten hier",
     "uitleg": "Een klik vraagt KVK op voor elk adres van dit pand.",  # Ayman 11-19: zin over kosten weg
@@ -6956,7 +6956,7 @@ KVK_TEKST = {
 
 
 # VA-83: de Kadaster-knop. Concept van Rex, naar VA-56; Lumi mag herschrijven. Ayman 11-19 (bij KVK): geen
-# kosten- of budgetregel na een opzoeking; alleen de fout van betaald.py als de €50 op is.
+# kosten- of budgetregel na een opzoeking; alleen de fout van betaald.py als de €80 op is.
 KADASTER_TEKST = {
     "kop": "Kadaster: wanneer is het hoofdadres voor het laatst verkocht",
     "uitleg": "Een klik vraagt Kadaster de laatste verkoopdatum van het hoofdadres van dit pand.",
@@ -6994,7 +6994,7 @@ def kadaster_blok() -> dict:
 # De eigenaar-knop: Ayman 12-07 (Q40), per adres sinds 12-09 ("kan je dan niet bij klikken van de knop dat het
 # aangeeft welke van de adressen, en dan pas eigenaar daarbij hoort"). Concept van Rex, naar VA-83; Lumi mag
 # herschrijven. Geen kosten- of budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de
-# €50 op is. {adres}, {aandeel}, {datum}, {plaats}, {reden} en {jn} vult het script in.
+# €80 op is. {adres}, {aandeel}, {datum}, {plaats}, {reden} en {jn} vult het script in.
 EIGENAAR_TEKST = {
     "kop": "Kadaster: wie is de eigenaar",
     "uitleg": "Kies een adres van dit pand. Kadaster geeft per adres de rechthebbenden: naam, recht, aandeel "
