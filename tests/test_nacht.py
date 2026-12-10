@@ -413,5 +413,25 @@ class Instellingen(unittest.TestCase):
         self.assertFalse(any(n.startswith(nacht.NOOIT) for n in namen), namen)
 
 
+class GebouwdInGit(unittest.TestCase):
+    """VA-77: de nacht leest uit de checkout welke GeoPackage al gebouwd is (GitHub Actions: lege schijf)."""
+
+    def test_datum_uit_de_kolom_bron(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            map_ = Path(tmp)
+            self.assertIsNone(nacht.gebouwd_in_git(map_))
+            (map_ / "output").mkdir()
+            (map_ / nacht.GEBOUWD_UIT).write_text(
+                "﻿lead_id;bron\nA;PDOK BAG GeoPackage (bag_nl_2026-11-01.sqlite)\n"
+                "B;PDOK BAG GeoPackage (bag_nl_2026-12-01.sqlite)\n", encoding="utf-8")
+            self.assertEqual(nacht.gebouwd_in_git(map_), "2026-12-01")
+
+    def test_de_gecommitte_proef_noemt_een_datum(self):
+        # Niet op een maand gepind: de nachtrun herschrijft deze CSV en draait daarna deze tests (Vera, VA-77).
+        datum = nacht.gebouwd_in_git(Path(nacht.__file__).parent)
+        self.assertRegex(datum or "", r"^\d{4}-\d{2}-\d{2}$")
+
+
 if __name__ == "__main__":
     unittest.main()

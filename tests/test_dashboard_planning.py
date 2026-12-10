@@ -237,11 +237,13 @@ class Kopij(unittest.TestCase):
         for t in bd.PLANNING_TEKST.values():
             self.assertNotRegex(t.lower(), r"snapshot|\blive\b|\bonline\b|\bnext\b|\brun at\b")
 
-    def test_gecommitte_config_is_handmatig_en_niet_actief(self):
-        # Crit. 4 en 5: automatisch en actief komen pas met het verhaal dat de run echt inplant (VA-77).
+    def test_gecommitte_config_is_automatisch_en_actief(self):
+        # Crit. 4 en 5: automatisch en actief sinds VA-77, en alleen zolang de workflow die de run inplant er is.
         p = load_config()["planning"]
-        self.assertEqual(p["maandrun"]["wijze"], "handmatig")
-        self.assertIs(p["dagcontrole"]["actief"], False)
+        self.assertTrue((Path(bd.__file__).parent / ".github" / "workflows" / "nachtrun.yml").is_file())
+        self.assertEqual(p["maandrun"]["wijze"], "automatisch")
+        self.assertIs(p["dagcontrole"]["actief"], True)
+        self.assertEqual(p["dagcontrole"]["tijd"], "02:00")
         self.assertEqual(bd.lees_planning(load_config())[1], [])   # geen waarschuwing op de echte config
 
 

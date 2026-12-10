@@ -41,7 +41,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import json
+import re
 import os
 import subprocess
 import sys
@@ -291,12 +293,31 @@ def stap(naam: str, argv: list[str], checkout: Path, ins: dict, data: Path) -> t
     return code, regels
 
 
+GEBOUWD_UIT = "output/proefresultaat_20_nederland.csv"  # zijn kolom 'bron' noemt bag_nl_<datum>.sqlite
+GEBOUWD_RE = re.compile(r"bag_nl_(\d{4}-\d{2}-\d{2})\.sqlite")
+
+
+def gebouwd_in_git(checkout: Path) -> str | None:
+    """
+    De datum van de GeoPackage waaruit de gepubliceerde werklijst is gebouwd, uit de checkout (VA-77).
+    Op GitHub Actions is de datamap elke nacht leeg; zonder deze datum zou gpkg_ophalen.py elke nacht de
+    hele GeoPackage opnieuw binnenhalen. Geen bestand of geen datum: None (dan beslist alleen de schijf).
+    """
+    pad = checkout / GEBOUWD_UIT
+    if not pad.is_file():
+        return None
+    with open(pad, encoding="utf-8-sig", newline="") as fh:
+        datums = {m.group(1) for r in csv.DictReader(fh, delimiter=";") if (m := GEBOUWD_RE.search(r.get("bron") or ""))}
+    return max(datums) if datums else None
+
+
 def stappen(checkout: Path, ins: dict, data: Path, p: dict[str, Path]) -> dict:
     """VA-72, VA-73 en VA-75. Geeft wat ze vonden; NachtFout bij de eerste stap die de nacht stopt."""
     uit: dict = {"waarschuwingen": []}
     begin = datetime.now(timezone.utc)
-    code, regels = stap(STAP_GPKG, ["--bron", str(p["bron"]), "--resultaat", str(p["gpkg_resultaat"])],
-                        checkout, ins, data)
+    gebouwd = gebouwd_in_git(checkout)
+    code, regels = stap(STAP_GPKG, ["--bron", str(p["bron"]), "--resultaat", str(p["gpkg_resultaat"]),
+                                    *(["--gebouwd", gebouwd] if gebouwd else [])], checkout, ins, data)
     gpkg = lees_json(p["gpkg_resultaat"])
     vast = code != 0 and _van_deze_nacht(gpkg, begin, "gecontroleerd_om") and gpkg.get("uitkomst") == VAST_DEEL
     if code != 0 and not vast:

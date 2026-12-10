@@ -235,11 +235,11 @@ werklijst:
 # Wanneer de volgende run is, voor het dashboard (VA-86). Het Kantoor toont het naast Bron en Peildatum.
 planning:
   maandrun:
-    wijze: handmatig            # handmatig | automatisch. Automatisch pas als een planner de run echt start (VA-77)
-    dag: null                   # dag van de maand (1 t/m 28) waarop de run ongeveer valt; leeg tot Ayman kiest (Q33)
+    wijze: automatisch          # handmatig | automatisch. Automatisch sinds VA-77: GitHub Actions start hem (.github/workflows/nachtrun.yml)
+    dag: 2                      # PDOK zet de GeoPackage rond de 1e online; de nacht daarna bouwt de maand (VA-77)
   dagcontrole:
-    actief: false               # true pas als de nachtelijke controle echt is ingepland (VA-77)
-    tijd: null                  # Amsterdamse tijd als tekst tussen aanhalingstekens, bijvoorbeeld "03:00"
+    actief: true                # ingepland sinds VA-77: GitHub Actions, elke nacht 01:00 UTC
+    tijd: "02:00"               # Amsterdamse wintertijd; in de zomer 03:00. GitHub kan iets later starten
 
 # Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"). Op true geeft
 # serve.py op elk pad alleen de slotpagina, ingelogd of niet: geen dashboard, geen opzoekingen.

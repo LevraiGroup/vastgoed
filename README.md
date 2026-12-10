@@ -134,7 +134,34 @@ De uitkomst, met elke stap, zijn exitcode en tijd, de dekking en de waarschuwing
 
 Eén opdracht voor elke nacht: de GeoPackage-controle (`gpkg_ophalen.py`, VA-72), de maandrun
 (`maandrun.py`, VA-73, doet alleen iets bij een nieuwere GeoPackage) en de controle van de werklijst
-(`werklijst_controle.py`, VA-75), en daarna publiceren. Hij is nog niet ingepland; dat is VA-77 (Railway).
+(`werklijst_controle.py`, VA-75), en daarna publiceren. Hij draait elke nacht vanzelf op GitHub Actions
+(VA-77, hieronder).
+
+**Ingepland op GitHub Actions (VA-77).** `.github/workflows/nachtrun.yml` start `python nacht.py` elke
+nacht om 01:00 UTC (02:00 Amsterdam in de winter, 03:00 in de zomer; GitHub kan wat later starten). Ayman
+koos op 2026-12-09 voor GitHub Actions in plaats van Railway: de repository is openbaar, dus het kost
+niets, een runner heeft ruimte voor de GeoPackage (7,8 GB) en een job mag 6 uur duren. Het hangt niet van
+de laptop af. Railway serveert alleen het dashboard; de push van de nacht deployt daar vanzelf.
+
+- **Tijd veranderen:** de `cron`-regel in die workflow, de enige plek. Zet ook `planning.dagcontrole.tijd`
+  in `config.yaml` bij, dat is de tekst op het dashboard.
+- **Uitzetten:** GitHub → Actions → *Nachtrun* → ⋯ → *Disable workflow*. Weer aan: *Enable workflow*.
+  Met de hand starten: *Run workflow* op dezelfde pagina.
+- **Een mislukte nacht zien:** de volgende ochtend een rood kruis bij *Nachtrun* onder GitHub → Actions,
+  en GitHub mailt wie de workflow het laatst wijzigde. Het logboek (`nacht.log` en de JSON-uitkomsten)
+  hangt 30 dagen als artifact *nacht-log* aan de run. Er is dan niets gepubliceerd, dus het dashboard
+  toont nog de nachtstatus van de laatste geslaagde nacht.
+- **Geheimen:** alleen `EP_ONLINE_API_KEY`, als *repository secret* (Settings → Secrets and variables →
+  Actions), voor het energielabel in de maandrun. Zonder die sleutel faalt de maandrun bij
+  `ep_online.py ophalen`; de nachten zonder nieuwe GeoPackage slagen wel. Pushen gaat met het ingebouwde
+  `GITHUB_TOKEN` van de run (`permissions: contents: write`), dat de workflow in `VASTGOED_GITHUB_TOKEN`
+  zet; er is geen eigen token nodig.
+- **Schijf:** de runner begint elke nacht leeg. `nacht.py` leest uit de gecommitte
+  `output/proefresultaat_20_nederland.csv` (kolom `bron`) van welke GeoPackage de werklijst al gebouwd is
+  en geeft die als `--gebouwd` aan `gpkg_ophalen.py`; zo komt er alleen iets binnen als PDOK een nieuwere
+  heeft. Na de run verdwijnt alles (GeoPackage, snapshot, labels); alleen de kleine basis van de
+  werklijstcontrole (`data/controle`) gaat via de cache van GitHub mee naar de volgende nacht. Een
+  mislukte maandrun begint de volgende nacht dus opnieuw met downloaden.
 
 **Met de hand draaien:**
 
@@ -166,8 +193,8 @@ python nacht.py --checkout <map> --data <datamap> --remote <git-url>
 - De tests in de checkout draaien zonder `data/` (de Delft-regressie wordt daar overgeslagen) en duren
   enkele minuten.
 
-**Inloggen bij GitHub.** Op de laptop: de gewone git-inlog. Op Railway: een GitHub-token in de variabele
-die `nacht.token_variabele` noemt (`VASTGOED_GITHUB_TOKEN`), die Ayman maakt. Het token gaat alleen via de
+**Inloggen bij GitHub.** Op de laptop: de gewone git-inlog. Op GitHub Actions: het ingebouwde token van
+de run, in de variabele die `nacht.token_variabele` noemt (`VASTGOED_GITHUB_TOKEN`). Het token gaat alleen via de
 omgeving van het git-proces mee (een `http.extraheader` via `GIT_CONFIG_COUNT`, git 2.31 of nieuwer); het
 komt nooit in een bestand, de git-config op schijf, het logboek, de uitvoer of een URL, en de stappen
 krijgen het niet.

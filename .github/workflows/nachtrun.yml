@@ -1,0 +1,82 @@
+# De nachtrun op GitHub Actions (VA-77, Ayman 2026-12-09: "GitHub Actions" in plaats van Railway).
+#
+# Elke nacht draait python nacht.py (VA-74): controle op een nieuwere BAG-GeoPackage bij PDOK (VA-72),
+# zo nodig de maandrun (VA-73), de controle van de werklijst (VA-75), de tests, en alleen een groen
+# resultaat wordt naar main gepusht. Elke push naar main deployt het dashboard op Railway.
+#
+# - Tijd: 01:00 UTC = 02:00 Amsterdam in de winter, 03:00 in de zomer (binnen 01:00-05:00). GitHub kan een
+#   geplande run enkele tot tientallen minuten later starten. Dit is de enige plek waar de tijd staat.
+# - Uitzetten: GitHub > Actions > "Nachtrun" > ... > Disable workflow (README, Nachtrun).
+# - Een mislukte nacht: rood kruis in GitHub > Actions, een e-mail van GitHub, het logboek als artifact
+#   "nacht-log", en het dashboard houdt de nachtstatus van de laatste geslaagde nacht (README, Nachtrun).
+# - Geheimen: EP_ONLINE_API_KEY (repository secret, voor het energielabel in de maandrun). Pushen gebeurt met
+#   het ingebouwde GITHUB_TOKEN van deze run (contents: write); er is geen eigen token nodig.
+# - Schijf: de runner begint elke nacht leeg. nacht.py leest uit de gecommitte werklijst welke GeoPackage al
+#   gebouwd is (--gebouwd), dus er komt alleen iets binnen als PDOK een nieuwere heeft. Alleen de kleine
+#   basis van de werklijstcontrole (data/controle) gaat via de cache van nacht naar nacht mee.
+name: Nachtrun
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nachtrun
+  cancel-in-progress: false
+
+jobs:
+  nacht:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      VASTGOED_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONUTF8: "1"
+    steps:
+      - name: Ruimte maken (GeoPackage 7,8 GB + snapshot 2,9 GB + marge; gpkg_ophalen eist 25 GB vrij)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pakketten
+        run: pip install -r requirements.txt
+
+      - name: Basis van de werklijstcontrole terughalen
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/data/controle
+          key: nacht-controle-${{ github.run_id }}
+          restore-keys: nacht-controle-
+
+      - name: Nachtrun
+        env:
+          EP_ONLINE_API_KEY: ${{ secrets.EP_ONLINE_API_KEY }}
+        run: python nacht.py --checkout "$RUNNER_TEMP/VASTGOED-nacht" --data "$RUNNER_TEMP/data"
+
+      - name: Basis van de werklijstcontrole bewaren
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/data/controle
+          key: nacht-controle-${{ github.run_id }}
+
+      - name: Logboek bewaren
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nacht-log
+          path: |
+            ${{ runner.temp }}/data/nacht.log
+            ${{ runner.temp }}/data/*.json
+            ${{ runner.temp }}/data/bron/controle_geopackage.json
+          if-no-files-found: ignore
+          retention-days: 30
