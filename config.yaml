@@ -230,6 +230,11 @@ werklijst:
   vrij_zichtbaar: null          # open sinds 2026-12-08: Levrai heeft betaald (Ayman). Aantal zichtbare panden; null of weglaten = alles zichtbaar (geen slot)
   # VA-97: zoveel dagen blijft een pand verborgen (Verberg op het dashboard), daarna staat het weer op de werklijst
   verberg_dagen: 30
+  # VA-112 (Ayman 12-10, "max 20 kwalitatieve leads per dag", "20 leads bovenaan, en pas weg 1 wanneer het wel/niet
+  # bewaard of verbegd word"): de gedeelde top op de server (top20.py, GET /api/top). Hoogstens top_grootte leads,
+  # weg alleen bij Bewaar of Verberg, en hoogstens top_per_dag binnenkomsten per Amsterdamse dag.
+  top_grootte: 20
+  top_per_dag: 20
 
 # Wanneer de volgende run is, voor het dashboard (VA-86). Het Kantoor toont het naast Bron en Peildatum.
 planning:

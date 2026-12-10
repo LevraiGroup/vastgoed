@@ -27,6 +27,7 @@ altijd door de bewaker in betaald.py (plafond 5000 cent per ISO-week, prijzen in
 Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /api/panden, alleen
 met een geldige sessie. Het bestand staat in VASTGOED_BEWAARD of anders in bewaard.json op het
 Railway-volume (RAILWAY_VOLUME_MOUNT_PATH); zie bewaard.py.
+De top 20 (VA-112) via GET /api/top: VASTGOED_TOP, anders top20.json op hetzelfde volume; zie top20.py.
 
 Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"): staat in
 config.yaml `betaalslot.actief` op true, dan geeft de server op elk pad alleen de slotpagina, ingelogd
@@ -59,6 +60,7 @@ from urllib.parse import parse_qs, urlsplit
 import betaald
 import bewaard
 import leads as leadsmod
+import top20
 
 BASIS = Path(__file__).resolve().parent
 DESIGN = BASIS / "design"
@@ -69,6 +71,7 @@ PAD_OPZOEKEN = "/api/opzoeken"
 PAD_PANDEN = "/api/panden"
 PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
 PAD_OPGEZOCHT = "/api/opgezocht"  # bewaarde antwoorden van één pand (VA-84, Ayman 12-08); GET, kost nooit iets
+PAD_TOP = "/api/top"  # de gedeelde top 20 (VA-112, Ayman 12-10); GET, zie top20.py
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
 STANDAARD_POORT = 8000
@@ -414,7 +417,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def __init__(self, *args, instellingen: Instellingen, sessies: Sessies, pogingen: Pogingen,
                  bewaker: betaald.Bewaker, opslag: bewaard.Opslag | None = None, betaalslot: bool = False,
-                 leads: leadsmod.Opslag | None = None, **kwargs):
+                 leads: leadsmod.Opslag | None = None, top: top20.Top | None = None, **kwargs):
+        self.top = top
         self.betaalslot = betaalslot
         self.leads = leads or leadsmod.Opslag(None)
         self.instellingen = instellingen
@@ -564,6 +568,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._leads_lezen(kop_alleen)
         if pad == PAD_OPGEZOCHT:
             return self._opgezocht(kop_alleen)
+        if pad == PAD_TOP:
+            return self._top(kop_alleen)
         if pad == "/login":
             if self._ingelogd():
                 return self._doorsturen("/")
@@ -665,6 +671,19 @@ class Handler(SimpleHTTPRequestHandler):
             print(f"LET OP: bewaarde antwoorden niet te lezen ({type(fout).__name__})", flush=True)
             return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "opslag onleesbaar"}, kop_alleen)
         self._stuur_json(HTTPStatus.OK, {"antwoorden": antwoorden}, kop_alleen)
+
+    def _top(self, kop_alleen: bool):
+        """De gedeelde top 20 (VA-112): bijgewerkt voor nu en in volgorde, met hoeveel er vandaag nog bij mogen."""
+        if not self._ingelogd():
+            return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": PANDEN_INLOG}, kop_alleen)
+        if self.top is None or not self.top.aan:
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "geen opslag"}, kop_alleen)
+        try:
+            stand = self.top.stand()
+        except Exception as fout:  # noqa: BLE001 - de top is even niet te bepalen; de rest van de server blijft op
+            print(f"LET OP: top 20 niet te bepalen ({type(fout).__name__}: {fout})", flush=True)
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "top niet te bepalen"}, kop_alleen)
+        self._stuur_json(HTTPStatus.OK, stand, kop_alleen)
 
     # ---------------------------------------------------------------- bewaarde panden
     def _panden_lezen(self, kop_alleen: bool):
@@ -804,10 +823,13 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     pad_l, reden_l = leadsmod.opslag_pad(omgeving, BASIS)
     leads = leadsmod.Opslag(pad_l)
     leads.reden = reden_l
+    pad_t, reden_t = top20.opslag_pad(omgeving, BASIS)
+    top = top20.Top(pad_t, opslag, config, output, klok=klok)
+    top.reden = reden_t or reden
     slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
                                 sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag,
-                                betaalslot=slot, leads=leads)
+                                betaalslot=slot, leads=leads, top=top)
     server = Server((host, poort), handler)
     server.instellingen = instellingen
     server.sessies = sessies
@@ -815,6 +837,7 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     server.bewaker = bewaker
     server.opslag = opslag
     server.leads = leads
+    server.top = top
     server.betaalslot = slot
     return server
 

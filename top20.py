@@ -1,0 +1,291 @@
+"""
+De top 20 op de server (VA-112): één gedeelde lijst van hoogstens 20 werklijstleads waar Levrai eerst aan werkt.
+
+Ayman, 2026-12-10: "max 20 kwalitatieve leads per dag" en "20 leads bovenaan, en pas weg 1 wanneer het wel/niet
+bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en verrijking"):
+
+- De kandidaten zijn de leads van de nieuwste werklijst (output/werklijst_<gebied>_<JJJJ-MM>.csv), leadscore
+  minstens drempels.score_min_voor_werklijst, beste leadscore eerst, bij gelijke score de volgorde van de
+  werklijst zelf (VA-32).
+- Een lead gaat alleen uit de top als hij bewaard of verborgen is (de gedeelde stand in bewaard.py). Een betere
+  lead die later binnenkomt, duwt er geen uit.
+- Komt er een plaats vrij, dan schuift de volgende onbehandelde lead op, tenzij er vandaag (Amsterdamse dag, de
+  eerste vulling meegeteld) al werklijst.top_per_dag leads zijn binnengekomen; dan blijft de plaats leeg tot morgen.
+  Een Bewaar of Verberg ongedaan maken geeft een binnenkomst van die dag niet terug.
+- Een verborgen lead waarvan de werklijst.verberg_dagen (VA-97) voorbij zijn, is weer onbehandeld (N4), ook als
+  de browser zijn stand nog niet heeft gewist.
+- Een lead in de top blijft er bij een nieuwe maandrun in tot hij behandeld is (N7, Q42); wat hij bij binnenkomst
+  had (adres, score, klasse), staat in het bestand, zodat hij te tonen blijft als hij niet meer in de werklijst staat.
+- Binnen de top is de volgorde de huidige leadscore (N6), bij gelijke score de volgorde van de werklijst.
+
+De top wordt bijgewerkt wanneer iemand hem opvraagt (GET /api/top in serve.py), onder één slot, en het bestand
+wordt alleen geschreven als er iets veranderde. Het bestand staat op blijvende opslag, nooit in de app-map:
+
+    VASTGOED_TOP                pad naar het JSON-bestand; anders
+    RAILWAY_VOLUME_MOUNT_PATH   de map van het Railway-volume, met top20.json erin
+
+Vorm op schijf:
+
+    {"versie": 1, "dag": "2026-12-10", "binnen_vandaag": 20,
+     "top": [{"id": "<bag_pand_id>", "binnen": "2026-12-10", "lead": {"leadscore": 70, "klasse": "A", ...}}]}
+
+Alleen de standaardbibliotheek (en pyyaml, al een afhankelijkheid, voor config.yaml).
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import betaald  # amsterdam(): de Amsterdamse kloktijd zonder tijdzonedatabase
+import bewaard
+
+VAR_TOP = "VASTGOED_TOP"
+VAR_VOLUME = "RAILWAY_VOLUME_MOUNT_PATH"
+BESTAND = "top20.json"
+VERSIE = 1
+PAND_ID = re.compile(r"[0-9]{16}")
+WERKLIJST_NAAM = re.compile(r"werklijst_(?P<gebied>[a-z0-9]+)_(?P<maand>\d{4}-\d{2})\.csv")
+LANDELIJK = "nederland"   # nederland.SLUG; niet geïmporteerd, zodat de server de pijplijn niet laadt
+# Wat een lead bij binnenkomst meeneemt, zodat hij te tonen blijft na een nieuwe maandrun (criterium 5).
+LEADVELDEN = ("leadscore", "klasse", "hoofdadres", "woonplaats", "bag_viewer_url", "datapeildatum")
+
+
+class Fout(RuntimeError):
+    """De top is nu niet te bepalen (config, werklijst of opslag); er is niets geschreven."""
+
+
+def opslag_pad(omgeving: dict[str, str], verboden: Path) -> tuple[Path | None, str]:
+    """Het pad van het bestand, of None met de reden. Een pad in de app-map (`verboden`) telt niet."""
+    ruw = omgeving.get(VAR_TOP, "").strip()
+    if not ruw:
+        volume = omgeving.get(VAR_VOLUME, "").strip()
+        if not volume:
+            return None, f"{VAR_TOP} en {VAR_VOLUME} niet gezet; er is geen top 20"
+        ruw = str(Path(volume) / BESTAND)
+    pad = Path(ruw).resolve()
+    if pad == verboden.resolve() or verboden.resolve() in pad.parents:
+        return None, f"{pad} ligt in de app-map, die bij elke deploy wordt vervangen; er is geen top 20"
+    return pad, ""
+
+
+# ------------------------------------------------------------------------------ instellingen
+def _heel(blok: dict, sleutel: str, naam: str) -> int:
+    if not isinstance(blok, dict) or sleutel not in blok:
+        raise Fout(f"config.yaml: {naam} ontbreekt")
+    w = blok[sleutel]
+    if isinstance(w, bool) or not isinstance(w, int) or w < 1:
+        raise Fout(f"config.yaml: {naam} is {w!r}, geen positief geheel getal")
+    return w
+
+
+def instellingen(cfg) -> dict:
+    """De vier getallen en het gebied uit config.yaml, kaal gelezen: wat ontbreekt, noemt de sleutel (LESSONS 11-11)."""
+    if not isinstance(cfg, dict):
+        raise Fout("config.yaml is geen blok")
+    w, d = cfg.get("werklijst"), cfg.get("drempels")
+    uit = {
+        "grootte": _heel(w, "top_grootte", "werklijst.top_grootte"),
+        "per_dag": _heel(w, "top_per_dag", "werklijst.top_per_dag"),
+        "verberg_dagen": _heel(w, "verberg_dagen", "werklijst.verberg_dagen"),
+        "drempel": _heel(d, "score_min_voor_werklijst", "drempels.score_min_voor_werklijst"),
+    }
+    gebied = cfg.get("doelgebied") or {}
+    if gebied.get("nederland"):
+        uit["gebied"] = LANDELIJK
+    else:
+        steden = gebied.get("steden") or gebied.get("provincies") or []
+        if not steden or not isinstance(steden[0], str):
+            raise Fout("config.yaml: doelgebied noemt geen gebied")
+        uit["gebied"] = re.sub(r"['\- ().]", "", steden[0].lower())   # gebieden.slug()
+    return uit
+
+
+def lees_config(pad: Path) -> dict:
+    try:
+        import yaml  # al een afhankelijkheid (requirements.txt); hier pas geladen zodat de server altijd opkomt
+        with open(pad, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+    except Exception as fout:  # noqa: BLE001 - een onleesbare config: geen top, de server blijft op
+        raise Fout(f"{pad.name} niet te lezen ({type(fout).__name__})") from fout
+    return instellingen(cfg)
+
+
+# ------------------------------------------------------------------------------ werklijst
+def nieuwste_werklijst(output: Path, gebied: str) -> Path | None:
+    kandidaten = []
+    for p in output.glob(f"werklijst_{gebied}_*.csv"):
+        m = WERKLIJST_NAAM.fullmatch(p.name)
+        if m and m.group("gebied") == gebied:
+            kandidaten.append((m.group("maand"), p))
+    return max(kandidaten)[1] if kandidaten else None
+
+
+def lees_werklijst(pad: Path) -> list[dict]:
+    """De leads van één werklijst-CSV in de volgorde van het bestand, met leadscore als getal."""
+    leads = []
+    with open(pad, encoding="utf-8-sig", newline="") as f:
+        for rij in csv.DictReader(f, delimiter=";"):
+            pid = (rij.get("bag_pand_id") or "").strip()
+            try:
+                score = int(rij.get("leadscore") or "")
+            except ValueError:
+                continue   # een rij zonder score kan nooit "best eerst" staan; hij doet niet mee
+            if not PAND_ID.fullmatch(pid):
+                continue
+            leads.append({"id": pid, "leadscore": score,
+                          **{k: (rij.get(k) or "") for k in LEADVELDEN if k != "leadscore"}})
+    return leads
+
+
+# ------------------------------------------------------------------------------ behandeld
+def _tijd(tekst) -> float | None:
+    if not isinstance(tekst, str):
+        return None
+    try:
+        return datetime.fromisoformat(tekst.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def behandeld(waarde, nu: float, verberg_dagen: int) -> bool:
+    """
+    Bewaard, of verborgen en nog niet verlopen (VA-97). Een verborgen pand zonder bruikbare 'sinds' of met een
+    'sinds' in de toekomst telt als verborgen: het dashboard laat zo'n pand vanaf nu tellen (VA-97), dus verlopen
+    is het zeker niet.
+    """
+    if not isinstance(waarde, dict):
+        return False
+    if waarde.get("stand") == "bewaard":
+        return True
+    if waarde.get("stand") != "verborgen":
+        return False
+    sinds = _tijd(waarde.get("sinds"))
+    if sinds is None or sinds > nu:
+        return True
+    return nu < sinds + verberg_dagen * 86400
+
+
+def amsterdamse_dag(moment: float) -> str:
+    return betaald.amsterdam(moment).date().isoformat()
+
+
+# ------------------------------------------------------------------------------ de top
+class Top:
+    """
+    De top 20: lezen, bijwerken en schrijven onder één slot. `bewaard_opslag` is de gedeelde stand van
+    Bewaar en Verberg; `config` en `output` zijn config.yaml en de map met de werklijsten.
+    """
+
+    def __init__(self, pad: Path | None, bewaard_opslag: bewaard.Opslag, config: Path, output: Path,
+                 klok=time.time):
+        self.pad = pad
+        self.bewaard = bewaard_opslag
+        self.config = config
+        self.output = output
+        self.klok = klok
+        self.reden = ""
+        self._slot = threading.Lock()
+        self._cache: dict = {}
+
+    @property
+    def aan(self) -> bool:
+        return self.pad is not None and self.bewaard.aan
+
+    # -------------------------------------------------------------- bestand
+    def _lees(self) -> dict:
+        if not self.pad.exists():
+            if not self.pad.parent.is_dir():
+                raise OSError(f"map {self.pad.parent} bestaat niet")
+            return {"versie": VERSIE, "dag": "", "binnen_vandaag": 0, "top": []}
+        data = json.loads(self.pad.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or data.get("versie") != VERSIE or not isinstance(data.get("top"), list)
+                or not isinstance(data.get("dag"), str) or not isinstance(data.get("binnen_vandaag"), int)
+                or not all(isinstance(r, dict) and PAND_ID.fullmatch(str(r.get("id"))) for r in data["top"])):
+            raise ValueError("onbekende vorm of versie")   # nooit overschrijven wat we niet begrijpen
+        return data
+
+    def _schrijf(self, data: dict) -> None:
+        tijdelijk = self.pad.with_name(self.pad.name + ".nieuw")
+        with open(tijdelijk, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tijdelijk, self.pad)
+
+    def _werklijst(self, gebied: str) -> tuple[list[dict], str]:
+        """De nieuwste werklijst en zijn maand; gelezen bij een nieuw of gewijzigd bestand, anders uit het geheugen."""
+        pad = nieuwste_werklijst(self.output, gebied)
+        if pad is None:
+            return [], ""
+        sleutel = (str(pad), pad.stat().st_mtime_ns)
+        if self._cache.get("sleutel") != sleutel:
+            self._cache = {"sleutel": sleutel, "leads": lees_werklijst(pad),
+                           "maand": WERKLIJST_NAAM.fullmatch(pad.name).group("maand")}
+        return self._cache["leads"], self._cache["maand"]
+
+    # -------------------------------------------------------------- bijwerken
+    def stand(self) -> dict:
+        """
+        Werk de top bij voor dit moment en geef hem terug zoals /api/top hem stuurt. Fout als de config, de
+        werklijst of een van beide bestanden niet te lezen is; dan is er niets geschreven.
+        """
+        if not self.aan:
+            raise Fout(self.reden or "geen opslag")
+        ins = lees_config(self.config)
+        nu = self.klok()
+        dag = amsterdamse_dag(nu)
+        with self._slot:
+            leads, maand = self._werklijst(ins["gebied"])
+            stand_bewaard = self.bewaard.alles()
+            data = self._lees()
+            oud = json.dumps(data, sort_keys=True)
+            if data["dag"] != dag:   # een nieuwe Amsterdamse dag: de teller begint opnieuw
+                data["dag"], data["binnen_vandaag"] = dag, 0
+
+            def open_(pid: str) -> bool:
+                return not behandeld(stand_bewaard.get(pid), nu, ins["verberg_dagen"])
+
+            positie = {l["id"]: i for i, l in enumerate(leads)}
+            per_id = {l["id"]: l for l in leads}
+            # 1. Wie behandeld is, gaat eruit; de rest blijft, ook als hij niet meer in de werklijst staat (N7).
+            top = [r for r in data["top"] if open_(r["id"])]
+            # 2. De gegevens van wie nog in de werklijst staat, volgen de werklijst (N6: verrijking telt mee).
+            for r in top:
+                if r["id"] in per_id:
+                    r["lead"] = {k: per_id[r["id"]][k] for k in LEADVELDEN}
+            # 3. Vrije plaatsen vullen, beste eerst, zolang de dag nog binnenkomsten heeft.
+            in_top = {r["id"] for r in top}
+            kandidaten = sorted((l for l in leads if l["leadscore"] >= ins["drempel"]),
+                                key=lambda l: (-l["leadscore"], positie[l["id"]]))
+            for l in kandidaten:
+                if len(top) >= ins["grootte"] or data["binnen_vandaag"] >= ins["per_dag"]:
+                    break
+                if l["id"] in in_top or not open_(l["id"]):
+                    continue
+                top.append({"id": l["id"], "binnen": dag, "lead": {k: l[k] for k in LEADVELDEN}})
+                in_top.add(l["id"])
+                data["binnen_vandaag"] += 1
+            # 4. Volgorde: huidige leadscore, dan de werklijst, dan wie het eerst binnenkwam.
+            volgorde = {r["id"]: i for i, r in enumerate(top)}
+            top.sort(key=lambda r: (-int(r["lead"].get("leadscore") or 0),
+                                    positie.get(r["id"], len(positie)), volgorde[r["id"]]))
+            data["top"] = top
+            if json.dumps(data, sort_keys=True) != oud:
+                self._schrijf(data)
+        return {
+            "ids": [r["id"] for r in top],
+            "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **r["lead"]}
+                    for r in top],
+            "nog_vandaag": max(0, ins["per_dag"] - data["binnen_vandaag"]),
+            "binnen_vandaag": data["binnen_vandaag"],
+            "grootte": ins["grootte"],
+            "per_dag": ins["per_dag"],
+            "dag": dag,
+            "maand": maand,
+        }
