@@ -1,6 +1,6 @@
 """
 VA-56: de KVK-knop per pand, door de weekbewaker (betaald.py) heen. Offline: nep-HTTP, een tijdelijk grootboek.
-Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er een bevraging uit"; de €50 per week telt
+Ayman 11-19: "bij elke pand een knop ... als je erop klikt gaat er een bevraging uit"; de €80 per week telt
 alleen bevragingen.
 """
 import json
