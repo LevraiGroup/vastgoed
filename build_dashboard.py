@@ -26,6 +26,7 @@ import cbs_gemeenten
 import kaart_nl
 import nederland
 import snapshots
+from bronnen import eigenaar as eigenaar_bron
 from bronnen import koopsom as koopsom_bron
 from bronnen import kvk as kvk_bron
 import leads as leadsmod
@@ -777,6 +778,7 @@ def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list]
             "detail": pand_kort(p, waarden),  # VA-61/62: alle velden, luchtfoto en kaartlinks
             "kvk": kvk_bron.aantal_bevragingen(p),  # VA-56: zoveel KVK-calls kost de knop; de server telt hetzelfde
             "kad": koopsom_bron.aantal_bevragingen(p),  # VA-83: 1 met een hoofdadres met postcode, anders 0
+            "eig": eigenaar_adressen_lead(p),  # Ayman 12-09: de adressen voor de eigenaar-knop, [sleutel, tekst]
         }
         if landelijk:
             lead["g"] = gemeente_naam(p.get("gemeente"))  # waarop het gemeentefilter kiest
@@ -2555,6 +2557,10 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
   .pand-kvk .eig-lijst li{margin:0 0 6px;overflow-wrap:anywhere}
   .pand-kvk .eig-recht{color:var(--ink-2)}
   .pand-kvk .eig-adres{display:block;font-size:12.5px;color:var(--ink-2)}
+  .pand-kvk .eig-adressen{list-style:none;margin:10px 0 0;padding:0}
+  .pand-kvk .eig-adressen>li{margin:0 0 10px;padding:8px 0 0;border-top:1px solid var(--ring)}
+  .pand-kvk .eig-adressen>li>b{display:block;margin:0 0 6px;font-size:13px}
+  .pand-kvk .eig-rechtkop{margin:8px 0 2px !important;font-weight:600}
   .pand-velden{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:0;margin:0}
   .pand-velden dt,.pand-velden dd{padding:8px 0;border-bottom:1px solid var(--grid);font-size:13.5px;margin:0}
   .pand-velden dt{color:var(--ink-2);padding-right:12px}
@@ -3556,37 +3562,57 @@ function kadasterSectie(d) {
   });
   return sec;
 }
-/* Kadaster eigenaar per pand (Ayman 12-07, Q40): wie staat ingeschreven op het perceel onder het hoofdadres.
-   Eén klik = één POST /api/opzoeken; PDOK en Kadaster's productlijst vraagt de server eerst gratis. Namen
-   blijven op de pagina en in het weekgeheugen van de server, nergens anders. */
-const EIG = PAYLOAD.eigenaar || {}, EIG_T = EIG.tekst || {}, EIG_UIT = new Map();
-function eigUitkomst(uit, j, ok) {
+/* Kadaster eigenaar per adres (Ayman 12-09: "eerst welke van de adressen, en dan pas eigenaar daarbij"). "Zoek
+   eigenaar op" toont gratis de adressen van het pand (uit de BAG-gegevens van deze pagina); per adres koopt één
+   klik één keer Rechten bij Kadaster Objectinformatie (POST /api/opzoeken met dat ene adres). Nooit een reeks.
+   Bewaarde antwoorden staan per pand en adres op de server en komen gratis terug, met "Opgezocht op". */
+const EIG = PAYLOAD.eigenaar || {}, EIG_T = EIG.tekst || {}, EIG_UIT = new Map();   // sleutel: pand|adres
+const jn = w => w ? EIG_T.ja : EIG_T.nee;
+function eigPersoon(p) {
+  const li = maak("li");
+  li.appendChild(maak("b", null, [p.titel, p.voornamen, p.voorvoegsel, p.naam].filter(Boolean).join(" ") || EIG_T.zonderNaam));
+  const bij = [p.aandeel ? zet(EIG_T.aandeel, {aandeel: p.aandeel}) : "", p.rechtsvorm || ""].filter(Boolean).join(" · ");
+  if (bij) li.appendChild(maak("span", "eig-recht", " · " + bij));
+  const geb = p.geboortedatum && p.geboorteplaats ? zet(EIG_T.geborenOpTe, {datum: datumNL(p.geboortedatum) || p.geboortedatum, plaats: p.geboorteplaats})
+    : p.geboortedatum ? zet(EIG_T.geborenOp, {datum: datumNL(p.geboortedatum) || p.geboortedatum})
+    : p.geboorteplaats ? zet(EIG_T.geborenTe, {plaats: p.geboorteplaats}) : "";
+  if (geb) li.appendChild(maak("span", "eig-adres", geb));
+  if (p.overleden === true) li.appendChild(maak("span", "eig-adres", p.overlijdensdatum
+    ? zet(EIG_T.overledenOp, {datum: datumNL(p.overlijdensdatum) || p.overlijdensdatum}) : EIG_T.overleden));
+  if (p.adres) li.appendChild(maak("span", "eig-adres", zet(EIG_T.adres, {adres: p.adres})));
+  return li;
+}
+function eigEntiteit(e) {
+  const li = maak("li");
+  li.appendChild(maak("b", null, e.naam || EIG_T.zonderNaam));
+  (e.velden || []).forEach(([k, v]) => { if (v !== e.naam) li.appendChild(maak("span", "eig-adres", `${k}: ${v}`)); });
+  return li;
+}
+function eigUitkomst(uit, j, ok, tekst) {
   uit.textContent = "";
   if (!ok) { uit.appendChild(maak("p", "kvk-fout", (j && j.fout) || EIG_T.geenServer)); return; }
-  const r = j.resultaat || {}, st = r.status;
+  const r = j.resultaat || {}, st = r.status, adres = r.adres || tekst;
   if (st === "gevonden") {
-    const lijst = maak("ul", "eig-lijst");
-    (r.eigenaren || []).forEach(e => {
-      const li = maak("li");
-      li.appendChild(maak("b", null, e.naam));
-      const bij = [e.recht, e.aandeel ? zet(EIG_T.aandeel, {aandeel: e.aandeel_breuk || e.aandeel}) : ""].filter(Boolean).join(" · ");
-      if (bij) li.appendChild(maak("span", "eig-recht", " · " + bij));
-      if (e.adres) li.appendChild(maak("span", "eig-adres", zet(EIG_T.adres, {adres: e.adres})));
-      lijst.appendChild(li);
+    let geboorte = false;
+    (r.rechten || []).forEach(x => {
+      const kop = [x.omschrijving, x.aandeel ? zet(EIG_T.aandeel, {aandeel: x.aandeel}) : "",
+        x.aanduiding ? zet(EIG_T.aanduiding, {aanduiding: x.aanduiding}) : ""].filter(Boolean).join(" · ");
+      if (kop) uit.appendChild(maak("p", "eig-rechtkop", kop));
+      const lijst = maak("ul", "eig-lijst");
+      (x.personen || []).forEach(p => { lijst.appendChild(eigPersoon(p));
+        if (p.geboortedatum || p.geboorteplaats || p.overleden != null || p.overlijdensdatum) geboorte = true; });
+      (x.entiteiten || []).forEach(e => lijst.appendChild(eigEntiteit(e)));
+      if (lijst.children.length) uit.appendChild(lijst);
     });
-    uit.appendChild(lijst);
-    // Ayman 12-08: alles wat Kadaster's antwoord (Rechten) geeft, niets weggelaten
-    const pi = r.perceelinfo || {};
-    uit.appendChild(maak("p", null, zet(EIG_T.perceel, {perceel: pi.aanduiding || r.perceel, adres: r.adres})));
-    if (pi.object_id) uit.appendChild(maak("p", "eig-recht", zet(EIG_T.objectId, {id: pi.object_id})));
-    if (pi.grootte_m2) uit.appendChild(maak("p", null, zet(EIG_T.grootte, {m2: pi.grootte_m2.toLocaleString("nl-NL")})));
-    if ((pi.adressen || []).length) uit.appendChild(maak("p", null, zet(EIG_T.perceelAdressen, {adressen: pi.adressen.join("; ")})));
-    if (pi.opmerking) uit.appendChild(maak("p", null, zet(EIG_T.opmerking, {opmerking: pi.opmerking})));
-    uit.appendChild(maak("p", "kvk-stand", EIG_T.nietGeleverd));
+    if (typeof r.beslag === "boolean") uit.appendChild(maak("p", null, zet(EIG_T.beslag, {jn: jn(r.beslag)})));
+    if (typeof r.aantekeningen === "boolean") uit.appendChild(maak("p", null, zet(EIG_T.aantekeningen, {jn: jn(r.aantekeningen)})));
+    if (r.geboortegegevens_niet_bewaard) uit.appendChild(maak("p", "kvk-stand", EIG_T.geboorteWeg));
+    else if (geboorte && !j.onthouden && !EIG.bewaarGeboorte) uit.appendChild(maak("p", "kvk-stand", EIG_T.geboorteNietBewaard));
   } else if (st === "geen") {
-    uit.appendChild(maak("p", "kvk-adres", zet(EIG_T.geen, {perceel: r.perceel})));
+    uit.appendChild(maak("p", "kvk-adres", zet(EIG_T.geen, {adres})));
+    if (r.melding) uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.reden, {reden: r.melding})));
   } else {
-    uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {perceel: r.perceel, reden: r.fout || "onbekend"})));
+    uit.appendChild(maak("p", "kvk-fout", zet(EIG_T[st] || EIG_T.fout, {adres, reden: r.fout || "onbekend"})));
     if (r.fout && st !== "fout") uit.appendChild(maak("p", "kvk-stand", zet(EIG_T.reden, {reden: r.fout})));
   }
   opgezochtRegel(uit, j, EIG_T);
@@ -3594,31 +3620,53 @@ function eigUitkomst(uit, j, ok) {
 function eigenaarSectie(d) {
   const sec = maak("section", "pand-kvk pand-eigenaar"); sec.setAttribute("aria-label", EIG_T.kop || "Eigenaar");
   sec.append(maak("h3", null, EIG_T.kop), maak("p", null, EIG_T.uitleg));
-  const uit = maak("div", "kvk-uit"); uit.setAttribute("aria-live", "polite");
-  const prijs = EIG.prijs;
-  if (!d.kad || !prijs) { uit.appendChild(maak("p", null, EIG_T.geenAdres)); sec.appendChild(uit); return sec; }
+  const adressen = d.eig || [], prijs = EIG.prijs;
+  if (!adressen.length || !prijs) { const uit = maak("div", "kvk-uit"); uit.appendChild(maak("p", null, EIG_T.geenAdres)); sec.appendChild(uit); return sec; }
   const kost = euro(prijs);
-  const knop = maak("button", null, `${EIG_T.knop} · ${kost}`); knop.type = "button";
-  knop.setAttribute("aria-label", `${EIG_T.knop}: perceel onder het hoofdadres, kost ${kost}`);
-  sec.append(knop, uit);
-  const eerder = EIG_UIT.get(d.id); if (eerder) eigUitkomst(uit, eerder, true);
-  const herlabel = bewaardAntwoord(d, "kadaster_eigenaar", EIG_UIT, sec, uit, knop,
-    nog => `${nog ? EIG_T.opnieuw : EIG_T.knop} · ${kost}`, eigUitkomst);
-  knop.addEventListener("click", () => {
-    if (knop.disabled) return;
-    knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, EIG_T.bezig));
-    const af = (j, ok) => {
-      const goed = ok && j && j.resultaat && !j.resultaat.fout;
-      if (goed) EIG_UIT.set(d.id, j);
-      if (sec.isConnected) eigUitkomst(uit, j, ok); knop.disabled = false; herlabel();
-    };
-    const opnieuw = !!EIG_UIT.get(d.id);
-    if (typeof fetch !== "function") return af(null, false);
-    fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id, opnieuw})})
-      .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
-      .catch(() => af(null, false));
+  const open = maak("button", null, EIG_T.knop); open.type = "button"; open.setAttribute("aria-expanded", "false");
+  const lijst = maak("ul", "eig-adressen"); lijst.hidden = true; lijst.id = "eig-" + d.id; open.setAttribute("aria-controls", lijst.id);
+  const toon = ja => { lijst.hidden = !ja; open.setAttribute("aria-expanded", ja ? "true" : "false"); };
+  open.addEventListener("click", () => toon(lijst.hidden));
+  const rijen = adressen.map(([sleutel, tekst]) => {
+    const li = maak("li"), knop = maak("button"), uit = maak("div", "kvk-uit"), k = d.id + "|" + sleutel;
+    knop.type = "button"; uit.setAttribute("aria-live", "polite");
+    const herlabel = () => { knop.textContent = `${EIG_UIT.get(k) ? EIG_T.opnieuw : EIG_T.adresKnop} · ${kost}`;
+      knop.setAttribute("aria-label", `${EIG_UIT.get(k) ? EIG_T.opnieuw : EIG_T.adresKnop}: ${tekst}, kost ${kost}`); };
+    herlabel();
+    li.append(maak("b", null, tekst), knop, uit); lijst.appendChild(li);
+    const eerder = EIG_UIT.get(k); if (eerder) eigUitkomst(uit, eerder, true, tekst);
+    knop.addEventListener("click", () => {
+      if (knop.disabled) return;
+      knop.disabled = true; uit.textContent = ""; uit.appendChild(maak("p", null, EIG_T.bezig));
+      const af = (j, ok) => {
+        if (ok && j && j.resultaat && !j.resultaat.fout) EIG_UIT.set(k, j);
+        if (sec.isConnected) eigUitkomst(uit, j, ok, tekst); knop.disabled = false; herlabel();
+      };
+      const opnieuw = !!EIG_UIT.get(k);
+      if (typeof fetch !== "function") return af(null, false);
+      fetch("/api/opzoeken", {method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({bron: "kadaster_eigenaar", bag_pand_id: d.id, adres: sleutel, opnieuw})})
+        .then(r => r.json().catch(() => null).then(j => af(j, r.ok && !!j)))
+        .catch(() => af(null, false));
+    });
+    return {sleutel, tekst, k, uit, herlabel};
   });
+  if (rijen.some(x => EIG_UIT.get(x.k))) toon(true);
+  // VA-84: wat al eens is opgezocht, staat per adres op de server; gratis, en dan staat de lijst open.
+  opgezocht(d.id).then(a => {
+    const per = (a.kadaster_eigenaar && a.kadaster_eigenaar.adressen) || {};
+    let iets = false;
+    rijen.forEach(x => {
+      const b = per[x.sleutel];
+      if (!b || !b.resultaat || EIG_UIT.get(x.k)) return;
+      const j = {resultaat: b.resultaat, onthouden: true, opgezocht: b.opgezocht};
+      EIG_UIT.set(x.k, j); iets = true;
+      if (sec.isConnected) { eigUitkomst(x.uit, j, true, x.tekst); x.herlabel(); }
+    });
+    if (iets && sec.isConnected) toon(true);
+  });
+  sec.append(open, lijst);
   return sec;
 }
 const VELDEN = PAYLOAD.velden || [], WAARDEN = PAYLOAD.waarden || [], PLEK = PAYLOAD.plek || {};
@@ -3653,7 +3701,7 @@ function openPand(d, opener) {
   romp.appendChild(links);
   romp.appendChild(kvkSectie(d));   // VA-56: de KVK-knop, met de prijs vóór de klik
   romp.appendChild(kadasterSectie(d));   // VA-83: de Kadaster-knop, € 0,45 vóór de klik
-  romp.appendChild(eigenaarSectie(d));   // Ayman 12-07: de eigenaar van het perceel, € 0,24 vóór de klik
+  romp.appendChild(eigenaarSectie(d));   // Ayman 12-09: eerst de adressen, dan per adres de eigenaar (€ 2,96)
   romp.appendChild(LD.sectie(d));   // Ayman 12-03: aangeschreven, gebeld, uitkomst, opbrengst
   const dl = maak("dl", "pand-velden");
   det.w.forEach((nr, i) => {
@@ -6777,32 +6825,41 @@ def kadaster_blok() -> dict:
     return {"prijs": cent, "tekst": KADASTER_TEKST}
 
 
-# Ayman 12-07 (Q40): de eigenaar-knop. Concept van Rex, naar VA-83; Lumi mag herschrijven. Geen kosten- of
-# budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de €50 op is.
+# De eigenaar-knop: Ayman 12-07 (Q40), per adres sinds 12-09 ("kan je dan niet bij klikken van de knop dat het
+# aangeeft welke van de adressen, en dan pas eigenaar daarbij hoort"). Concept van Rex, naar VA-83; Lumi mag
+# herschrijven. Geen kosten- of budgetregel na een opzoeking (Ayman 11-19), alleen de fout van betaald.py als de
+# €50 op is. {adres}, {aandeel}, {datum}, {plaats}, {reden} en {jn} vult het script in.
 EIGENAAR_TEKST = {
     "kop": "Kadaster: wie is de eigenaar",
-    "uitleg": "Een klik vraagt Kadaster wie rechthebbende is van het perceel onder het hoofdadres: naam, "
-              "zakelijk recht, aandeel en adres.",
+    "uitleg": "Kies een adres van dit pand. Kadaster geeft per adres de rechthebbenden: naam, recht, aandeel "
+              "en adres.",
     "knop": "Zoek eigenaar op",
+    "adresKnop": "Zoek eigenaar van dit adres",
     "bezig": "Kadaster wordt opgevraagd…",
-    "geenAdres": "Dit pand heeft geen hoofdadres met postcode en huisnummer. Er is niets opgevraagd.",
+    "geenAdres": "Dit pand heeft geen adres met postcode en huisnummer. Er is niets opgevraagd.",
     "geenServer": "Het dashboard kreeg geen antwoord van de server. Probeer het zo opnieuw; een opzoeking "
                   "die al gelukt is, kost dan niets.",
     "aandeel": "aandeel {aandeel}",
-    "adres": "Adres eigenaar: {adres}",
-    "perceel": "Perceel {perceel}, onder het hoofdadres ({adres}). Een pand kan op meer percelen staan.",
-    "objectId": "Kadastraal object {id}.",
-    "grootte": "Perceelgrootte: {m2} m².",
-    "perceelAdressen": "Adressen op het perceel: {adressen}.",
-    "opmerking": "Opmerking van Kadaster: {opmerking}",
-    "nietGeleverd": "Kadaster levert via deze weg geen geboortedatum, akten, hypotheken, beslagen of "
-                    "erfdienstbaarheden.",
-    "geen": "Kadaster gaf geen eigenaar voor perceel {perceel}.",
-    "appartementsrechten": "Perceel {perceel} is in appartementsrechten gesplitst. Deze opzoeking geeft dan "
-                           "geen eigenaar; elk appartement heeft een eigen eigenaar.",
-    "afgeschermd": "Kadaster schermt de eigenaar van perceel {perceel} af. Er is geen naam geleverd.",
+    "aanduiding": "kadastraal {aanduiding}",
+    "adres": "Adres: {adres}",
+    "geborenOpTe": "Geboren {datum} te {plaats}",
+    "geborenOp": "Geboren {datum}",
+    "geborenTe": "Geboren te {plaats}",
+    "overleden": "Overleden",
+    "overledenOp": "Overleden op {datum}",
+    "zonderNaam": "(zonder naam)",
+    "beslag": "Beslag: {jn}",
+    "aantekeningen": "Aantekeningen: {jn}",
+    "ja": "ja",
+    "nee": "nee",
+    "geboorteNietBewaard": "Geboortegegevens en overlijden worden niet bewaard; ze staan alleen nu op de pagina.",
+    "geboorteWeg": "Geboortegegevens en overlijden zijn niet bewaard. Opnieuw opzoeken toont ze weer.",
+    "geen": "Kadaster gaf geen eigenaar voor {adres}.",
+    "adres_onbekend": "Kadaster kent {adres} niet.",
+    "afgeschermd": "Kadaster schermt de eigenaar van {adres} af. Er is geen naam geleverd.",
+    "geweigerd": "Kadaster weigerde deze opzoeking.",
     "sleutel_geweigerd": "Kadaster weigerde onze sleutel. De sleutel in Railway moet worden gecontroleerd.",
-    "limiet_kadaster": "Kadaster leverde niet: het tegoed of het maximum bij Kadaster zelf is bereikt.",
+    "limiet_kadaster": "Kadaster leverde niet: het maximum bij Kadaster zelf is bereikt.",
     "fout": "Kadaster gaf geen bruikbaar antwoord ({reden}).",
     "reden": "Kadaster meldde: {reden}",
     "opgezocht": "Opgezocht op {datum}.",
@@ -6810,15 +6867,25 @@ EIGENAAR_TEKST = {
 }
 
 
+def eigenaar_adressen_lead(p: dict) -> list[list[str]]:
+    """De adressen van een pand voor de eigenaar-knop: [sleutel, tekst], dezelfde lijst die de server controleert."""
+    return [[s, tekst] for s, tekst in eigenaar_bron.adressen(p)]
+
+
 def eigenaar_blok() -> dict:
-    """Prijs per pand en de teksten voor de eigenaar-knop. Geen geldige prijs: geen knop (prijs null)."""
+    """
+    Prijs per adres, of geboortegegevens worden bewaard, en de teksten voor de eigenaar-knop. Geen geldige prijs:
+    geen knop (prijs null).
+    """
     try:
-        cent = load_config()["betaalde_bronnen"]["kadaster_eigenaar"]["prijs_cent"]
+        blok = load_config()["betaalde_bronnen"]["kadaster_eigenaar"]
+        cent = blok["prijs_cent"]
+        bewaar = blok.get("bewaar_geboortegegevens") is True
     except Exception:  # noqa: BLE001 - zonder prijs geen knop; betaald.py weigert dan ook
-        cent = None
+        cent, bewaar = None, False
     if isinstance(cent, bool) or not isinstance(cent, int) or cent < 1:
         cent = None
-    return {"prijs": cent, "tekst": EIGENAAR_TEKST}
+    return {"prijs": cent, "bewaarGeboorte": bewaar, "tekst": EIGENAAR_TEKST}
 
 
 def kvk_blok() -> dict:

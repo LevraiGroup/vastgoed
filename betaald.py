@@ -22,6 +22,11 @@ Alles wat geld kost, gaat hierlangs; geen script en geen pipeline roept een beta
   na een geslaagde call: het log zegt het, het antwoord komt toch.
   **Privacy (Ayman's besluit, 12-08):** in dat bestand staan dus ook namen en adressen van eigenaren uit
   Kadaster. Alleen op het volume (nooit in de app-map, nooit in git), nooit in het grootboek of het log.
+  Een bron kan met `opslag` bepalen wat er van een antwoord in het bestand komt (Kadaster eigenaar laat
+  geboortegegevens en overlijden weg tot Ayman beslist, 12-09).
+- **Per adres** (Ayman 12-09, Kadaster eigenaar): een bron met `adressen` zoekt één adres van een pand per
+  verzoek, nooit een reeks. Het adres moet bij het pand horen (de server zoekt het zelf op in output/*.csv);
+  het kost één bevraging, en het antwoord wordt per pand én adres bewaard.
 
 Bedragen zijn overal hele centen (int), nooit floats. Sleutels staan alleen in de omgeving;
 deze module schrijft nooit een sleutelwaarde naar een antwoord, het log of een bestand.
@@ -66,6 +71,9 @@ GEEN_PRIJS = "{naam} heeft geen geldige prijs. Er is niets opgevraagd."
 NIET_GEKOPPELD = "{naam} is nog niet gekoppeld. Er is niets opgevraagd."
 NIET_INGESTELD = "{naam} is niet ingesteld. Er is niets opgevraagd."
 ONBEKEND_PAND = "Dit pand staat niet in de selectie. Er is niets opgevraagd."
+KIES_ADRES = "Kies een adres van dit pand. Er is niets opgevraagd."
+ONBEKEND_ADRES = "Dit adres hoort niet bij dit pand. Er is niets opgevraagd."
+GEEN_PER_ADRES = "{naam} zoekt per pand, niet per adres. Er is niets opgevraagd."
 GEEN_ADRES = "Dit pand heeft geen adres dat {naam} kan opzoeken. Er is niets opgevraagd."
 LOOPT_AL = "Dit pand wordt al opgezocht bij {naam}. Wacht op dat antwoord."
 BRON_FOUT = ("{naam} gaf geen bruikbaar antwoord. De kosten blijven geteld, "
@@ -220,14 +228,19 @@ class Bron:
     """
     Een betaalde bron in code. `aantal(pand)` telt de calls vóóraf; `zoek(pand, sleutel)` doet
     precies zoveel calls en geeft een JSON-baar antwoord, of gooit een fout.
+    Met `adressen` zoekt de bron per adres (Ayman 12-09): `adressen(pand)` geeft de adressleutels van het pand,
+    en `zoek(pand, sleutel, adres)` doet precies één call voor dat ene adres.
+    `opslag(resultaat)` geeft wat er van een geslaagd antwoord bewaard mag worden; zonder: alles.
     """
     aantal: Callable[[dict], int]
-    zoek: Callable[[dict, str], object]
+    zoek: Callable[..., object]
+    adressen: Callable[[dict], list[str]] | None = None
+    opslag: Callable[[object], object] | None = None
 
 
 # KVK is gekoppeld sinds VA-56 (Ayman 11-19: account en Railway-variabelen staan), Kadaster Koopsom sinds
 # VA-59 (Ayman 12-03: "bouw dan de kadaster koopsom"; de sleutel staat sinds 11-13 in Railway), Kadaster
-# eigenaar sinds 12-07 (Ayman: "bouw het in", Q40: "Levrai bevestigt").
+# eigenaar sinds 12-07 (Ayman: "bouw het in", Q40: "Levrai bevestigt"), per adres via Objectinformatie sinds 12-09.
 from bronnen import eigenaar as _eigenaar  # noqa: E402
 from bronnen import koopsom as _koopsom  # noqa: E402
 from bronnen import kvk as _kvk  # noqa: E402
@@ -235,7 +248,8 @@ from bronnen import kvk as _kvk  # noqa: E402
 GEKOPPELD: dict[str, Bron] = {
     "kvk": Bron(aantal=_kvk.aantal_bevragingen, zoek=_kvk.zoek_voor_bewaker),
     "kadaster_koopsom": Bron(aantal=_koopsom.aantal_bevragingen, zoek=_koopsom.zoek_voor_bewaker),
-    "kadaster_eigenaar": Bron(aantal=_eigenaar.aantal_bevragingen, zoek=_eigenaar.zoek_voor_bewaker),
+    "kadaster_eigenaar": Bron(aantal=_eigenaar.aantal_bevragingen, zoek=_eigenaar.zoek_voor_bewaker,
+                              adressen=_eigenaar.adres_sleutels, opslag=_eigenaar.voor_opslag),  # per adres, 12-09
 }
 
 
@@ -255,13 +269,13 @@ class Grootboek:
     Het bestand wordt bij elke reservering opnieuw gelezen: een herstart verandert niets, en een
     bestand dat intussen kapot is, sluit meteen alles af.
 
-        {"versie": 1, "weken": {"2026-W47": [{"id", "tijd", "bron", "bag_pand_id", "cent"}, ...]}}
+        {"versie": 1, "weken": {"2026-W47": [{"id", "tijd", "bron", "bag_pand_id", "cent", "adres"?}, ...]}}
     """
 
     def __init__(self, pad: Path | None, plafond: int, klok):
         self.pad, self.plafond, self._klok = pad, plafond, klok
         self._slot = threading.Lock()
-        self._bezig: set[tuple[str, str]] = set()
+        self._bezig: set[tuple[str, str, str]] = set()
 
     # -- bestand
     def _lees(self) -> dict:
@@ -310,7 +324,7 @@ class Grootboek:
         except Exception as fout:  # noqa: BLE001 - elke leesfout: dicht
             raise Weigering(503, TELLER_ONLEESBAAR, f"grootboek niet te lezen ({type(fout).__name__})") from None
 
-    def reserveer(self, bron: str, pand_id: str, naam: str, cent: int) -> tuple[str, str, int]:
+    def reserveer(self, bron: str, pand_id: str, naam: str, cent: int, adres: str = "") -> tuple[str, str, int]:
         """
         Zet `cent` op deze week, op schijf, en geeft (post-id, week, resterend). Weigert met 429
         als het plafond erover zou gaan, en met 409 als dit pand al bij deze bron loopt.
@@ -320,23 +334,25 @@ class Grootboek:
             raise Weigering(503, GEEN_OPSLAG, f"{VAR_GROOTBOEK} niet gezet")
         week, nu = self._week()
         with self._slot:
-            if (bron, pand_id) in self._bezig:
-                raise Weigering(409, LOOPT_AL.format(naam=naam), f"{bron} {pand_id} loopt al")
+            if (bron, pand_id, adres) in self._bezig:
+                raise Weigering(409, LOOPT_AL.format(naam=naam), f"{bron} {pand_id} {adres} loopt al".strip())
             data = self._lees_of_weiger()
             uitgegeven = self.totaal(data, week)
             if uitgegeven + cent > self.plafond:
                 raise Weigering(429, WEEKLIMIET, f"plafond: {uitgegeven}+{cent} > {self.plafond} in {week}",
                                 resterend_cent=max(0, self.plafond - uitgegeven), week=week)
             post_id = secrets.token_hex(8)
-            data["weken"].setdefault(week, []).append({
-                "id": post_id, "tijd": datetime.fromtimestamp(nu, timezone.utc).isoformat(timespec="seconds"),
-                "bron": bron, "bag_pand_id": pand_id, "cent": cent})
+            post = {"id": post_id, "tijd": datetime.fromtimestamp(nu, timezone.utc).isoformat(timespec="seconds"),
+                    "bron": bron, "bag_pand_id": pand_id, "cent": cent}
+            if adres:  # het adres van het pand (postcode en huisnummer), nooit een naam
+                post["adres"] = adres
+            data["weken"].setdefault(week, []).append(post)
             try:
                 self._schrijf(data)
             except Exception as fout:  # noqa: BLE001 - niet op schijf = niet gereserveerd = geen call
                 raise Weigering(503, TELLER_NIET_BIJGEWERKT,
                                 f"grootboek niet te schrijven ({type(fout).__name__})") from None
-            self._bezig.add((bron, pand_id))
+            self._bezig.add((bron, pand_id, adres))
             return post_id, week, self.plafond - uitgegeven - cent
 
     def noteer(self, week: str, post_id: str, **velden) -> str:
@@ -352,9 +368,9 @@ class Grootboek:
                 return f"post {post_id} niet aangevuld ({type(fout).__name__})"
         return ""
 
-    def klaar(self, bron: str, pand_id: str) -> None:
+    def klaar(self, bron: str, pand_id: str, adres: str = "") -> None:
         with self._slot:
-            self._bezig.discard((bron, pand_id))
+            self._bezig.discard((bron, pand_id, adres))
 
     def vrijgeven(self, week: str, post_id: str) -> str:
         """Haalt een reservering weg (alleen als er niets is verstuurd). '' of een logregel."""
@@ -374,6 +390,9 @@ class Antwoorden:
     opgezocht. Eén JSON-bestand naast het grootboek; elke schrijfactie is heel of niet.
 
         {"versie": 1, "antwoorden": {"<bron>": {"<bag_pand_id>": {"opgezocht": "<iso>", "resultaat": {...}}}}}
+
+    Een bron die per adres zoekt (Kadaster eigenaar, 12-09), bewaart per pand en adres:
+        {"<bron>": {"<bag_pand_id>": {"adressen": {"<adressleutel>": {"opgezocht", "resultaat"}}}}}
     """
 
     def __init__(self, pad: Path | None):
@@ -403,10 +422,13 @@ class Antwoorden:
             os.fsync(f.fileno())
         os.replace(tijdelijk, self.pad)
 
-    def haal(self, bron: str, pand_id: str) -> dict | None:
+    def haal(self, bron: str, pand_id: str, adres: str = "") -> dict | None:
         """{"opgezocht", "resultaat"} of None. Niet te lezen: exceptie (de bewaker weigert dan)."""
         with self._slot:
             x = self._lees().get(bron, {}).get(pand_id)
+        if adres:
+            per = x.get("adressen") if isinstance(x, dict) else None
+            x = per.get(adres) if isinstance(per, dict) else None
         return x if isinstance(x, dict) and "resultaat" in x else None
 
     def van_pand(self, pand_id: str) -> dict:
@@ -415,10 +437,19 @@ class Antwoorden:
             alle = self._lees()
         return {b: v[pand_id] for b, v in alle.items() if isinstance(v.get(pand_id), dict)}
 
-    def zet(self, bron: str, pand_id: str, opgezocht: str, resultaat) -> None:
+    def zet(self, bron: str, pand_id: str, opgezocht: str, resultaat, adres: str = "") -> None:
         with self._slot:
             alle = self._lees()
-            alle.setdefault(bron, {})[pand_id] = {"opgezocht": opgezocht, "resultaat": resultaat}
+            nieuw = {"opgezocht": opgezocht, "resultaat": resultaat}
+            if adres:  # de andere adressen van het pand (en wat er verder staat) blijven staan
+                pand = alle.setdefault(bron, {}).get(pand_id)
+                pand = pand if isinstance(pand, dict) else {}
+                if not isinstance(pand.get("adressen"), dict):
+                    pand["adressen"] = {}
+                pand["adressen"][adres] = nieuw
+                alle[bron][pand_id] = pand
+            else:
+                alle.setdefault(bron, {})[pand_id] = nieuw
             self._schrijf(alle)
 
 
@@ -481,23 +512,24 @@ class Bewaker:
                     return None
             return self._panden.get(pand_id)
 
-    def zoek(self, bron: str, pand_id: str, opnieuw: bool = False) -> tuple[int, dict]:
+    def zoek(self, bron: str, pand_id: str, opnieuw: bool = False, adres: str | None = None) -> tuple[int, dict]:
         """
         (HTTP-status, JSON-antwoord). Gooit nooit; elke weigering is een antwoord. Een bewaard antwoord komt
-        gratis terug; alleen `opnieuw` betaalt voor een vers antwoord.
+        gratis terug; alleen `opnieuw` betaalt voor een vers antwoord. `adres`: alleen voor een bron die per
+        adres zoekt, en dan verplicht.
         """
         try:
-            return self._zoek(bron, pand_id, opnieuw)
+            return self._zoek(bron, pand_id, opnieuw, adres)
         except Weigering as w:
             if w.log:
-                self._log(f"BETAALD geweigerd: {bron} {pand_id}: {w.log}")
+                self._log(f"BETAALD geweigerd: {bron} {pand_id}{' ' + adres if adres else ''}: {w.log}")
             return w.status, {"fout": w.melding, "kosten_cent": 0, **w.extra}
 
     def opgeslagen(self, pand_id: str) -> dict:
         """Alle bewaarde antwoorden van een pand (GET, nooit een call). Niet te lezen: exceptie."""
         return self.antwoorden.van_pand(pand_id)
 
-    def _zoek(self, bron: str, pand_id: str, opnieuw: bool = False) -> tuple[int, dict]:
+    def _zoek(self, bron: str, pand_id: str, opnieuw: bool = False, adres: str | None = None) -> tuple[int, dict]:
         if self.grootboek.pad is None:  # dicht bij twijfel, vóór al het andere
             raise Weigering(503, GEEN_OPSLAG)
         prijs = self.prijzen.get(bron)
@@ -511,72 +543,89 @@ class Bewaker:
         pand = self._pand(pand_id)
         if pand is None:
             raise Weigering(404, ONBEKEND_PAND)
+        if code.adressen is None:
+            if adres is not None:
+                raise Weigering(400, GEEN_PER_ADRES.format(naam=prijs.naam))
+            adres = ""
+        else:  # Ayman 12-09: één adres per klik, en alleen een adres van dit pand
+            if not adres:
+                raise Weigering(400, KIES_ADRES)
+            try:
+                van_pand = code.adressen(pand)
+            except Exception as fout:  # noqa: BLE001
+                raise Weigering(503, GEEN_ADRES.format(naam=prijs.naam),
+                                f"adressen niet te lezen ({type(fout).__name__})") from None
+            if adres not in van_pand:
+                raise Weigering(404, ONBEKEND_ADRES, "adres hoort niet bij het pand")
+        wie = f"{bron} {pand_id}" + (f" {adres}" if adres else "")
+        extra = {"adres": adres} if adres else {}
         if not opnieuw:  # VA-84: eerst het bewaarde antwoord, vóór sleutel en plafond
             week_nu, _ = self.grootboek._week()
             with self.grootboek._slot:  # eerst de weekteller: is die weg of kapot, dan zegt de weigering dat
                 uitgegeven = self.grootboek.totaal(self.grootboek._lees_of_weiger(), week_nu)
             try:
-                eerder = self.antwoorden.haal(bron, pand_id)
+                eerder = self.antwoorden.haal(bron, pand_id, adres)
             except Exception as fout:  # noqa: BLE001 - onleesbaar: dicht, nooit blind opnieuw betalen
                 raise Weigering(503, ANTWOORDEN_ONLEESBAAR,
                                 f"bewaarde antwoorden niet te lezen ({type(fout).__name__})") from None
             if eerder is not None:
-                return 200, {"bron": bron, "bag_pand_id": pand_id, "resultaat": eerder["resultaat"],
+                return 200, {"bron": bron, "bag_pand_id": pand_id, **extra, "resultaat": eerder["resultaat"],
                              "kosten_cent": 0, "onthouden": True, "opgezocht": eerder.get("opgezocht", ""),
                              "resterend_cent": max(0, self.plafond - uitgegeven), "week": week_nu}
         sleutel = self._omgeving.get(prijs.sleutel_variabele, "").strip()
         if not sleutel:
             raise Weigering(503, NIET_INGESTELD.format(naam=prijs.naam), f"{prijs.sleutel_variabele} niet gezet")
         try:
-            aantal = code.aantal(pand)
+            aantal = 1 if adres else code.aantal(pand)  # per adres: precies één call, nooit een reeks
         except Exception as fout:  # noqa: BLE001
             raise Weigering(503, GEEN_ADRES.format(naam=prijs.naam), f"aantal niet te tellen ({type(fout).__name__})") from None
         if isinstance(aantal, bool) or not isinstance(aantal, int) or aantal < 1:
             raise Weigering(422, GEEN_ADRES.format(naam=prijs.naam), f"aantal bevragingen {aantal!r}")
         kosten = aantal * prijs.cent
 
-        post_id, week, resterend = self.grootboek.reserveer(bron, pand_id, prijs.naam, kosten)
-        self._log(f"BETAALD: {bron} {pand_id} {aantal} x {prijs.cent} = {kosten} cent gereserveerd; "
+        post_id, week, resterend = self.grootboek.reserveer(bron, pand_id, prijs.naam, kosten, adres)
+        self._log(f"BETAALD: {wie} {aantal} x {prijs.cent} = {kosten} cent gereserveerd; "
                   f"{week} nog {resterend} van {self.plafond}")
         try:
-            resultaat = code.zoek(pand, sleutel)
+            resultaat = code.zoek(pand, sleutel, adres) if adres else code.zoek(pand, sleutel)
             json.dumps(resultaat)
         except NietVerstuurd as nv:
             regel = self.grootboek.vrijgeven(week, post_id)
-            self._log(f"BETAALD: {bron} {pand_id} niet verstuurd; " + (regel or f"{kosten} cent vrijgegeven"))
+            self._log(f"BETAALD: {wie} niet verstuurd; " + (regel or f"{kosten} cent vrijgegeven"))
             if regel:  # niet vrijgegeven: dan blijft het ook in het antwoord geteld
                 return 502, {"fout": BRON_FOUT.format(naam=prijs.naam), "kosten_cent": kosten,
                              "resterend_cent": resterend, "week": week}
             return 502, {"fout": nv.melding or NIET_VERSTUURD.format(naam=prijs.naam), "kosten_cent": 0,
                          "resterend_cent": resterend + kosten, "week": week}
         except Exception as fout:  # noqa: BLE001 - verstuurd en mislukt: de kosten blijven staan
-            self._log(f"BETAALD: {bron} {pand_id} fout na versturen ({type(fout).__name__}); "
+            self._log(f"BETAALD: {wie} fout na versturen ({type(fout).__name__}); "
                       f"{kosten} cent blijft geteld")
             return 502, {"fout": BRON_FOUT.format(naam=prijs.naam), "kosten_cent": kosten,
                          "resterend_cent": resterend, "week": week}
         finally:
-            self.grootboek.klaar(bron, pand_id)
+            self.grootboek.klaar(bron, pand_id, adres)
         if isinstance(resultaat, dict) and isinstance(resultaat.get("geleverd"), bool):
             # VA-59: of de bron het product als geleverd meldde, zodat de week te vergelijken is met de factuur
             regel = self.grootboek.noteer(week, post_id, geleverd=resultaat["geleverd"])
             if regel:
-                self._log(f"BETAALD: {bron} {pand_id}: {regel}")
+                self._log(f"BETAALD: {wie}: {regel}")
         mislukt = isinstance(resultaat, dict) and bool(resultaat.get("fout"))  # Kadaster: één uitkomst per pand
         fouten = [resultaat["fout"]] if mislukt else [
             a["fout"] for a in (resultaat.get("adressen", []) if isinstance(resultaat, dict) else [])
             if isinstance(a, dict) and a.get("fout")]
         if fouten:  # één regel per mislukte betaalde call: bron, HTTP-status, foutregel van de bron; nooit namen
-            self._log(f"BETAALD mislukt: {bron} {pand_id}: " + " | ".join(str(f)[:200] for f in fouten[:3]))
+            self._log(f"BETAALD mislukt: {wie}: " + " | ".join(str(f)[:200] for f in fouten[:3]))
         try:
             opgezocht = amsterdam(self._klok()).isoformat(timespec="seconds")
         except Exception:  # noqa: BLE001 - de klok werkte net nog; zonder tijd geen datum
             opgezocht = ""
         if not fouten:  # VA-84: alleen een geslaagd antwoord wordt bewaard; een fout mag opnieuw
             try:
-                self.antwoorden.zet(bron, pand_id, opgezocht, resultaat)
+                bewaar = code.opslag(resultaat) if code.opslag else resultaat
+                self.antwoorden.zet(bron, pand_id, opgezocht, bewaar, adres)
             except Exception as fout:  # noqa: BLE001 - het antwoord is betaald; het komt toch
-                self._log(f"BETAALD: {bron} {pand_id}: antwoord niet bewaard ({type(fout).__name__}); "
+                self._log(f"BETAALD: {wie}: antwoord niet bewaard ({type(fout).__name__}); "
                           "de volgende keer kost het opnieuw")
-        return 200, {"bron": bron, "bag_pand_id": pand_id, "resultaat": resultaat, "opgezocht": opgezocht,
+        return 200, {"bron": bron, "bag_pand_id": pand_id, **extra, "resultaat": resultaat, "opgezocht": opgezocht,
                      "kosten_cent": kosten, "resterend_cent": resterend, "week": week}
 
