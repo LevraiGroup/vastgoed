@@ -15,8 +15,9 @@ appartementsrechten (live 12-08, HTTP 403). Objectinformatie zoekt per adres, du
   1. gratis : GET  /api/v1/products   -> {"products": [{"code", "name", "price": "2.96"}]}  (prijs als tekst)
   2. betaald: POST /api/v1/report
        body   {"pht": {"postalcode", "houseNumber", "houseLetter"?, "houseNumberAddition"?},
-               "selection": [{"code": "rechten", "deliver": "OnlyComplete"}], "includePdf": false,
-               "efacReferentie": "VASTGOED <bag_pand_id>"}  (max 35; het enige referentieveld in het schema)
+               "selection": [{"code": "rechten", "deliver": "OnlyComplete"}], "includePdf": false}
+              Geen efacReferentie/efacOrderNr: Levrai heeft geen e-facturatie, en dan weigert Kadaster ze
+              (HTTP 400 "De velden 'efacReferentie' en 'efacOrderNr' mogen niet gevuld zijn", live 2026-12-10).
        header X-API-KEY: <sleutel>   (nooit in de URL)
        200    {"document": {"rechten": {"rechten": [{"omschrijving", "aandeelInRecht", "aanduiding":
               {"kadastraleAanduiding"}, "persons": [{"naam", "voornamen", "naamVoorvoegsel",
@@ -354,8 +355,9 @@ def verzoek(a: Adres, code: str, ref: str) -> dict:
         pht["houseLetter"] = a.huisletter
     if a.toevoeging:
         pht["houseNumberAddition"] = a.toevoeging
-    return {"pht": pht, "selection": [{"code": code, "deliver": "OnlyComplete"}], "includePdf": False,
-            "efacReferentie": (ref or "VASTGOED")[:REFERENTIE_MAX]}
+    # Geen efacReferentie: zonder e-facturatie weigert Kadaster dat veld (HTTP 400, live 2026-12-10).
+    # `ref` blijft voor de log en het grootboek; het gaat niet mee naar Kadaster.
+    return {"pht": pht, "selection": [{"code": code, "deliver": "OnlyComplete"}], "includePdf": False}
 
 
 def koop(a: Adres, tekst: str, product: dict, basis: str, sleutel: str, http=_http, ref: str = "VASTGOED") -> dict:
