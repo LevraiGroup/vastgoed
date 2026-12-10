@@ -4,6 +4,7 @@ op met de hand gemaakte antwoorden; de top 20 (top20.py, /api/top) en /api/eigen
 """
 import json
 import sys
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
@@ -34,7 +35,7 @@ def koopsom(*datums, status="gevonden") -> dict:
 class Regel(unittest.TestCase):
     def regel(self, antwoorden):
         d, _ = eigendom.laatste_overdracht(antwoorden)
-        return eigendom.regel(d, VANDAAG, S)
+        return eigendom.regel(d, VANDAAG, S, geen_verkoop=d is None and eigendom.geen_verkoop_bekend(antwoorden))
 
     def test_15_jaar_en_een_dag_geeft_de_punten_geverifieerd(self):
         r = self.regel({"koopsom": koopsom("2011-12-09")})
@@ -46,11 +47,35 @@ class Regel(unittest.TestCase):
         self.assertEqual((r["verdiend"], r["zekerheid"], r["status"]), (0, "geverifieerd", "niet"))
 
     def test_een_antwoord_zonder_datum_blijft_onbekend(self):
-        for a in ({"koopsom": koopsom(status="geen")}, {"koopsom": {"resultaat": {"verkopen": [{"datum": None}]}}},
+        for a in ({"kadaster_eigenaar": {"resultaat": {"status": "geen", "fout": "", "verkopen": []}}},   # geen perceel
+                  {"koopsom": {"resultaat": {"verkopen": [{"datum": None}]}}},
                   {"koopsom": {"resultaat": {"verkopen": [{"datum": "2005"}]}}}, {"kvk": {"resultaat": {"status": "x"}}}):
             with self.subTest(a=a):
                 r = self.regel(a)
                 self.assertEqual((r["verdiend"], r["zekerheid"], r["datum"]), (0, "onbekend", None))
+
+    def test_koopsom_geen_verkoop_bekend_geeft_de_punten_geverifieerd(self):
+        # Ayman 12-10, op "geen verkoop met koopsom bekend sinds 1993": "Ja, +10".
+        r = self.regel({"kadaster_koopsom": koopsom(status="geen")})
+        self.assertEqual((r["verdiend"], r["zekerheid"], r["status"], r["behaald"], r["datum"]),
+                         (10, "geverifieerd", "behaald", True, None))
+        self.assertEqual(r["detail"], "geen verkoop bekend sinds 1993 (Kadaster)")
+
+    def test_geen_verkoop_alleen_zonder_fout_en_zonder_datum(self):
+        fout = {"kadaster_koopsom": {"resultaat": {"status": "geen", "fout": "x", "verkopen": []}}}
+        self.assertFalse(eigendom.geen_verkoop_bekend(fout))
+        for status in ("fout", "sleutel_geweigerd", "limiet_kadaster", "gevonden"):
+            with self.subTest(status=status):
+                self.assertFalse(eigendom.geen_verkoop_bekend({"kadaster_koopsom": koopsom(status=status)}))
+        # een datum gaat altijd voor: dan beslist de 15-jaarregel
+        r = self.regel({"kadaster_koopsom": koopsom(status="geen"), "transactie": {"resultaat": {"laatste_overdracht": "2020-01-01"}}})
+        self.assertEqual((r["verdiend"], r["datum"]), (0, "2020-01-01"))
+
+    def test_geen_verkoop_telt_in_score_klasse_en_betrouwbaarheid(self):
+        lead = {"leadscore": 65, "klasse": "B", "betrouwbaarheid": "40",
+                "onbekende_criteria": "Eigendom langer dan 15 jaar | Renovatiepotentie"}
+        uit = eigendom.pas_toe(lead, self.regel({"kadaster_koopsom": koopsom(status="geen")}), CFG)
+        self.assertEqual((uit["leadscore"], uit["klasse"], uit["betrouwbaarheid"]), (75, "A", 50))
 
     def test_geen_antwoord_blijft_onbekend_zoals_de_maandrun(self):
         r = self.regel({})
@@ -70,6 +95,35 @@ class Regel(unittest.TestCase):
         pand = {"bouwjaar": 1900, "totale_oppervlakte": 100, "aantal_per_functie": {"woon": 1}}
         labels = [x["label"] for x in selectie.criteria(pand, CFG)]
         self.assertIn(eigendom.label(S), labels)
+
+
+class GeenVerkoopWordtBewaard(unittest.TestCase):
+    """VA-84 bewaart een Koopsom-antwoord "geen verkoop bekend" (404, of 200 zonder datum): het is geleverd, geen fout."""
+
+    def test_404_en_200_zonder_datum_bewaard_en_plus_10(self):
+        from bronnen import koopsom as ks
+        for reactie in ((404, b""), (200, json.dumps({"Content": {"Data": [{"Geleverde producten": "200", "Datum": None}]}}).encode())):
+            with self.subTest(reactie=reactie[0]), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "output").mkdir()
+                (root / "output" / "w.csv").write_text(
+                    "bag_pand_id;hoofdadres;gekoppelde_adressen;woonplaats;postcode;datapeildatum\n"
+                    "0503100000000001;Teststraat 1, 2611AA Delft;;Delft;2611AA;2026-11-01\n", encoding="utf-8")
+                calls = []
+
+                def zoek_bron(pand, sleutel):
+                    return ks.zoek_voor_bewaker(pand, sleutel, omgeving={},
+                                                http_get=lambda *a: calls.append(a) or reactie)
+                b = betaald.Bewaker({"KADASTER_KOOPSOM_KEY": "nep", "VASTGOED_GROOTBOEK": str(root / "g.json")},
+                                    BASIS / "config.yaml", root / "output", Path(__file__).parent,
+                                    lambda: 1_796_893_200.0, bronnen={"kadaster_koopsom": betaald.Bron(ks.aantal_bevragingen, zoek_bron)},
+                                    log=lambda *a: None)
+                status, a = b.zoek("kadaster_koopsom", "0503100000000001")
+                self.assertEqual((status, a["resultaat"]["status"], a["kosten_cent"]), (200, "geen", 45))
+                self.assertEqual(b.antwoorden.haal("kadaster_koopsom", "0503100000000001")["resultaat"]["status"], "geen")
+                r = eigendom.alle_regels(b.antwoorden, "2026-12-10", CFG)["0503100000000001"]
+                self.assertEqual((r["verdiend"], r["zekerheid"]), (10, "geverifieerd"))
+                self.assertEqual(len(calls), 1)
 
 
 class PasToe(unittest.TestCase):
@@ -185,10 +239,13 @@ class Api(Server):
         self.assertEqual(self.get(), (200, {"eigendom": {}}))
         a = self.server.bewaker.antwoorden
         a.zet("koopsom", pid(1), "2026-12-10T10:00:00+01:00", koopsom("1950-01-01")["resultaat"])   # de testklok staat in januari 1970
-        a.zet("koopsom", pid(2), "2026-12-10T10:00:00+01:00", koopsom(status="geen")["resultaat"])
+        a.zet("koopsom", pid(2), "2026-12-10T10:00:00+01:00", koopsom(status="geen")["resultaat"])   # geen Koopsom-bron
+        a.zet("kadaster_koopsom", pid(3), "2026-12-10T10:00:00+01:00", koopsom(status="geen")["resultaat"])
         status, uit = self.get()
         self.assertEqual(status, 200)
-        self.assertEqual(list(uit["eigendom"]), [pid(1)])
+        self.assertEqual(sorted(uit["eigendom"]), [pid(1), pid(3)])
+        g = uit["eigendom"][pid(3)]
+        self.assertEqual((g["verdiend"], g["zekerheid"], g["datum"]), (10, "geverifieerd", None))
         r = uit["eigendom"][pid(1)]
         self.assertEqual((r["verdiend"], r["zekerheid"], r["datum"]), (10, "geverifieerd", "1950-01-01"))
 

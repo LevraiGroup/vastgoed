@@ -238,7 +238,7 @@ class Top:
         return self._cache["leads"], self._cache["maand"]
 
     def _eigendom(self, nu: float, cfg: dict) -> dict:
-        """VA-111: per pand met een gedateerd bewaard antwoord zijn eigendomsregel. Onleesbaar: geen regels, wel een logregel."""
+        """VA-111: per pand met een gedateerd antwoord of Koopsom "geen verkoop" zijn eigendomsregel. Onleesbaar: geen regels, wel een logregel."""
         if self.antwoorden is None or getattr(self.antwoorden, "pad", None) is None:
             return {}
         try:

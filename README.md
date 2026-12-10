@@ -322,8 +322,11 @@ leegstand 20 (BAG "buiten gebruik", indicatief), energielabel D t/m G 10, bouwja
 1945–1969 8, 1970–1990 5), eigendom langer dan 15 jaar 10, gebruiksoppervlakte hooguit 300 m² 5,
 renovatiepotentie 10, splitsings- of transformatiepotentie 10, courante locatie 10 (een van de
 `aantal_grote_gemeenten`, indicatief). Onbekend levert 0 punten op en staat per pand in de
-score-opbouw en in de kolom `onbekende_criteria`; eigendom, renovatie en splitsing hebben nog geen
-bron en zijn dus voor elk pand onbekend. Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
+score-opbouw en in de kolom `onbekende_criteria`; renovatie en splitsing hebben nog geen bron en
+zijn dus voor elk pand onbekend. Eigendom is onbekend tot er een Kadaster Koopsom-antwoord is bewaard
+(VA-111, `eigendom.py`): laatste verkoop meer dan 15 jaar geleden, of Koopsom zegt "geen verkoop bekend"
+(het register begint in 1993; Ayman 12-10: "Ja, +10"), geeft 10 punten, geverifieerd; een recentere
+verkoop 0, geverifieerd. De server telt dat op bij de score uit de CSV (`/api/top`, `/api/eigendom`). Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
 `klasse_actie`, `betrouwbaarheid` (de gewichten van de geverifieerde criteria, in procent) en
 `handmatige_controle` (A of A+ onder 50%). De werklijst neemt panden vanaf 40 punten (klasse C).
 Alles staat in `config.yaml` onder `score`, `klassen` en `betrouwbaarheid`.

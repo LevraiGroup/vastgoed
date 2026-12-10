@@ -74,7 +74,7 @@ PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
 ADRES_PATROON = r"[1-9][0-9]{3}[A-Z]{2} [0-9]{1,5}[A-Z]?(?:-[0-9A-Z]{1,4})?"  # bronnen/eigenaar.py, sleutel_van()
 PAD_OPGEZOCHT = "/api/opgezocht"  # bewaarde antwoorden van één pand (VA-84, Ayman 12-08); GET, kost nooit iets
 PAD_TOP = "/api/top"  # de gedeelde top 20 (VA-112, Ayman 12-10); GET, zie top20.py
-PAD_EIGENDOM = "/api/eigendom"  # VA-111: de eigendomsregel van elk pand met een gedateerd bewaard antwoord; GET
+PAD_EIGENDOM = "/api/eigendom"  # VA-111: de eigendomsregel van elk pand met een gedateerd bewaard antwoord of Koopsom "geen verkoop bekend"; GET
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
 STANDAARD_POORT = 8000
@@ -696,7 +696,7 @@ class Handler(SimpleHTTPRequestHandler):
         self._stuur_json(HTTPStatus.OK, stand, kop_alleen)
 
     def _eigendom(self, kop_alleen: bool):
-        """VA-111: {"eigendom": {bag_pand_id: regel}} voor elk pand met een gedateerd bewaard antwoord. Nooit een call."""
+        """VA-111: {"eigendom": {bag_pand_id: regel}} voor elk pand met een gedateerd antwoord of Koopsom "geen verkoop". Nooit een call."""
         if not self._ingelogd():
             return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": NIET_INGELOGD}, kop_alleen)
         if self.bewaker.antwoorden.pad is None or self.top is None:
