@@ -116,8 +116,10 @@ class Gevonden(unittest.TestCase):
         self.assertEqual(url, eigenaar.STANDAARD_BASIS + "/api/v1/report")
         self.assertEqual(json.loads(body), {
             "pht": {"postalcode": "2611HK", "houseNumber": "22", "houseLetter": "A", "houseNumberAddition": "2"},
-            "selection": [{"code": "rechten", "deliver": "OnlyComplete"}], "includePdf": False,
-            "efacReferentie": "VASTGOED 0503100000000001"})
+            "selection": [{"code": "rechten", "deliver": "OnlyComplete"}], "includePdf": False})
+        # Zonder e-facturatie weigert Kadaster efac-velden (HTTP 400 live, 2026-12-10)
+        self.assertNotIn("efacReferentie", json.loads(body))
+        self.assertNotIn("efacOrderNr", json.loads(body))
         self.assertEqual(koppen["X-API-KEY"], SLEUTEL)
         self.assertEqual(timeout, eigenaar.TIMEOUT_KOOP)
         for url, _, _, _ in n.aanroepen:
