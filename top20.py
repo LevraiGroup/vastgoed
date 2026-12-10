@@ -17,6 +17,9 @@ bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en ve
 - Een lead in de top blijft er bij een nieuwe maandrun in tot hij behandeld is (N7, Q42); wat hij bij binnenkomst
   had (adres, score, klasse), staat in het bestand, zodat hij te tonen blijft als hij niet meer in de werklijst staat.
 - Binnen de top is de volgorde de huidige leadscore (N6), bij gelijke score de volgorde van de werklijst.
+- De huidige leadscore telt een bewaard Kadaster-antwoord mee (VA-111, eigendom.py): ook "best eerst" bij het
+  vullen gebruikt hem. Is het bestand met antwoorden onleesbaar, dan telt eigendom als onbekend (0 punten, de
+  v1.1-regel) en zegt het log dat.
 
 De top wordt bijgewerkt wanneer iemand hem opvraagt (GET /api/top in serve.py), onder één slot, en het bestand
 wordt alleen geschreven als er iets veranderde. Het bestand staat op blijvende opslag, nooit in de app-map:
@@ -44,6 +47,7 @@ from pathlib import Path
 
 import betaald  # amsterdam(): de Amsterdamse kloktijd zonder tijdzonedatabase
 import bewaard
+import eigendom
 
 VAR_TOP = "VASTGOED_TOP"
 VAR_VOLUME = "RAILWAY_VOLUME_MOUNT_PATH"
@@ -53,7 +57,8 @@ PAND_ID = re.compile(r"[0-9]{16}")
 WERKLIJST_NAAM = re.compile(r"werklijst_(?P<gebied>[a-z0-9]+)_(?P<maand>\d{4}-\d{2})\.csv")
 LANDELIJK = "nederland"   # nederland.SLUG; niet geïmporteerd, zodat de server de pijplijn niet laadt
 # Wat een lead bij binnenkomst meeneemt, zodat hij te tonen blijft na een nieuwe maandrun (criterium 5).
-LEADVELDEN = ("leadscore", "klasse", "hoofdadres", "woonplaats", "bag_viewer_url", "datapeildatum")
+LEADVELDEN = ("leadscore", "klasse", "hoofdadres", "woonplaats", "bag_viewer_url", "datapeildatum",
+              "betrouwbaarheid", "onbekende_criteria")   # de laatste twee: VA-111 rekent ermee
 
 
 class Fout(RuntimeError):
@@ -103,6 +108,7 @@ def instellingen(cfg) -> dict:
         if not steden or not isinstance(steden[0], str):
             raise Fout("config.yaml: doelgebied noemt geen gebied")
         uit["gebied"] = re.sub(r"['\- ().]", "", steden[0].lower())   # gebieden.slug()
+    uit["score"] = {"score": cfg.get("score"), "klassen": cfg.get("klassen")}   # VA-111; eigendom.py leest ze kaal
     return uit
 
 
@@ -183,7 +189,9 @@ class Top:
     """
 
     def __init__(self, pad: Path | None, bewaard_opslag: bewaard.Opslag, config: Path, output: Path,
-                 klok=time.time):
+                 klok=time.time, antwoorden=None, log=print):
+        self.antwoorden = antwoorden   # betaald.Antwoorden (VA-84): de bewaarde Kadaster-antwoorden, voor VA-111
+        self.log = log
         self.pad = pad
         self.bewaard = bewaard_opslag
         self.config = config
@@ -229,6 +237,16 @@ class Top:
                            "maand": WERKLIJST_NAAM.fullmatch(pad.name).group("maand")}
         return self._cache["leads"], self._cache["maand"]
 
+    def _eigendom(self, nu: float, cfg: dict) -> dict:
+        """VA-111: per pand met een gedateerd bewaard antwoord zijn eigendomsregel. Onleesbaar: geen regels, wel een logregel."""
+        if self.antwoorden is None or getattr(self.antwoorden, "pad", None) is None:
+            return {}
+        try:
+            return eigendom.alle_regels(self.antwoorden, amsterdamse_dag(nu), cfg)
+        except Exception as fout:  # noqa: BLE001 - dan is eigendom onbekend, 0 punten: nooit geraden
+            self.log(f"LET OP: bewaarde antwoorden niet te lezen voor de top 20 ({type(fout).__name__})", flush=True)
+            return {}
+
     # -------------------------------------------------------------- bijwerken
     def stand(self) -> dict:
         """
@@ -242,6 +260,13 @@ class Top:
         dag = amsterdamse_dag(nu)
         with self._slot:
             leads, maand = self._werklijst(ins["gebied"])
+            regels = self._eigendom(nu, ins["score"])
+
+            def huidig(lead: dict, pid: str) -> dict:   # de CSV-waarden plus een bewaard Kadaster-antwoord (VA-111)
+                return eigendom.pas_toe(lead, regels[pid], ins["score"]) if pid in regels else dict(lead)
+
+            rauw = {l["id"]: l for l in leads}   # wat de CSV zegt, zonder VA-111
+            leads = [{**huidig(l, l["id"]), "id": l["id"]} for l in leads]
             stand_bewaard = self.bewaard.alles()
             data = self._lees()
             oud = json.dumps(data, sort_keys=True)
@@ -257,8 +282,8 @@ class Top:
             top = [r for r in data["top"] if open_(r["id"])]
             # 2. De gegevens van wie nog in de werklijst staat, volgen de werklijst (N6: verrijking telt mee).
             for r in top:
-                if r["id"] in per_id:
-                    r["lead"] = {k: per_id[r["id"]][k] for k in LEADVELDEN}
+                if r["id"] in rauw:
+                    r["lead"] = {k: rauw[r["id"]][k] for k in LEADVELDEN}
             # 3. Vrije plaatsen vullen, beste eerst, zolang de dag nog binnenkomsten heeft.
             in_top = {r["id"] for r in top}
             kandidaten = sorted((l for l in leads if l["leadscore"] >= ins["drempel"]),
@@ -268,20 +293,21 @@ class Top:
                     break
                 if l["id"] in in_top or not open_(l["id"]):
                     continue
-                top.append({"id": l["id"], "binnen": dag, "lead": {k: l[k] for k in LEADVELDEN}})
+                top.append({"id": l["id"], "binnen": dag, "lead": {k: rauw[l["id"]][k] for k in LEADVELDEN}})
                 in_top.add(l["id"])
                 data["binnen_vandaag"] += 1
             # 4. Volgorde: huidige leadscore, dan de werklijst, dan wie het eerst binnenkwam.
             volgorde = {r["id"]: i for i, r in enumerate(top)}
-            top.sort(key=lambda r: (-int(r["lead"].get("leadscore") or 0),
+            nu_lead = {r["id"]: huidig(r["lead"], r["id"]) for r in top}
+            top.sort(key=lambda r: (-int(nu_lead[r["id"]].get("leadscore") or 0),
                                     positie.get(r["id"], len(positie)), volgorde[r["id"]]))
             data["top"] = top
             if json.dumps(data, sort_keys=True) != oud:
                 self._schrijf(data)
         return {
             "ids": [r["id"] for r in top],
-            "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **r["lead"]}
-                    for r in top],
+            "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **nu_lead[r["id"]],
+                     "eigendom": regels.get(r["id"])} for r in top],
             "nog_vandaag": max(0, ins["per_dag"] - data["binnen_vandaag"]),
             "binnen_vandaag": data["binnen_vandaag"],
             "grootte": ins["grootte"],

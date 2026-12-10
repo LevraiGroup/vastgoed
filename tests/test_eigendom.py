@@ -1,0 +1,200 @@
+"""
+VA-111 (Ayman 12-10, "+10 punten"): "Eigendom langer dan 15 jaar" uit een bewaard Kadaster-antwoord. eigendom.py
+op met de hand gemaakte antwoorden; de top 20 (top20.py, /api/top) en /api/eigendom met een gemaakt volume.
+"""
+import json
+import sys
+import unittest
+from datetime import date
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import betaald  # noqa: E402
+import eigendom  # noqa: E402
+import selectie  # noqa: E402
+
+BASIS = Path(__file__).resolve().parent.parent
+with open(BASIS / "config.yaml", encoding="utf-8") as _f:
+    CFG = yaml.safe_load(_f)
+S = CFG["score"]
+VANDAAG = date(2026, 12, 10)
+
+
+def koopsom(*datums, status="gevonden") -> dict:
+    """Een bewaard Koopsom-antwoord zoals betaald.Antwoorden het opslaat (VA-84), de nieuwste verkoop eerst."""
+    return {"opgezocht": "2026-12-10T10:00:00+01:00",
+            "resultaat": {"status": status, "fout": "", "adres": "Straat 1, Delft",
+                          "verkopen": [{"datum": d, "adres": "Straat 1, Delft"} for d in datums]}}
+
+
+class Regel(unittest.TestCase):
+    def regel(self, antwoorden):
+        d, _ = eigendom.laatste_overdracht(antwoorden)
+        return eigendom.regel(d, VANDAAG, S)
+
+    def test_15_jaar_en_een_dag_geeft_de_punten_geverifieerd(self):
+        r = self.regel({"koopsom": koopsom("2011-12-09")})
+        self.assertEqual((r["verdiend"], r["zekerheid"], r["status"], r["datum"]), (10, "geverifieerd", "behaald", "2011-12-09"))
+        self.assertIn("2011-12-09", r["detail"])
+
+    def test_precies_15_jaar_geeft_0_geverifieerd(self):
+        r = self.regel({"koopsom": koopsom("2011-12-10")})
+        self.assertEqual((r["verdiend"], r["zekerheid"], r["status"]), (0, "geverifieerd", "niet"))
+
+    def test_een_antwoord_zonder_datum_blijft_onbekend(self):
+        for a in ({"koopsom": koopsom(status="geen")}, {"koopsom": {"resultaat": {"verkopen": [{"datum": None}]}}},
+                  {"koopsom": {"resultaat": {"verkopen": [{"datum": "2005"}]}}}, {"kvk": {"resultaat": {"status": "x"}}}):
+            with self.subTest(a=a):
+                r = self.regel(a)
+                self.assertEqual((r["verdiend"], r["zekerheid"], r["datum"]), (0, "onbekend", None))
+
+    def test_geen_antwoord_blijft_onbekend_zoals_de_maandrun(self):
+        r = self.regel({})
+        pand = {"bouwjaar": 1900, "totale_oppervlakte": 100, "aantal_per_functie": {"woon": 1}}
+        maandrun = next(x for x in selectie.criteria(pand, CFG) if x["sleutel"] == "eigendom")
+        self.assertEqual(r, {**maandrun, "datum": None})   # dezelfde regel als selectie.py, niets geraden
+
+    def test_de_nieuwste_datum_over_alle_bronnen_telt(self):
+        d, bron = eigendom.laatste_overdracht({"koopsom": koopsom("2001-03-01", "1990-01-01"),
+                                               "transactie": {"resultaat": {"laatste_overdracht": "2015-06-30"}}})
+        self.assertEqual((d, bron), (date(2015, 6, 30), "transactie"))
+
+    def test_29_februari(self):
+        self.assertEqual(eigendom.jaren_terug(date(2028, 2, 29), 15), date(2013, 2, 28))
+
+    def test_het_label_is_dat_van_selectie(self):
+        pand = {"bouwjaar": 1900, "totale_oppervlakte": 100, "aantal_per_functie": {"woon": 1}}
+        labels = [x["label"] for x in selectie.criteria(pand, CFG)]
+        self.assertIn(eigendom.label(S), labels)
+
+
+class PasToe(unittest.TestCase):
+    LEAD = {"id": "0202100000226764", "leadscore": 65, "klasse": "B", "betrouwbaarheid": "40",
+            "onbekende_criteria": "Eigendom langer dan 15 jaar | Renovatiepotentie"}
+
+    def test_plus_10_nieuwe_klasse_en_betrouwbaarheid(self):
+        r = eigendom.regel(date(2001, 1, 1), VANDAAG, S)
+        uit = eigendom.pas_toe(self.LEAD, r, CFG)
+        self.assertEqual((uit["leadscore"], uit["klasse"], uit["betrouwbaarheid"]), (75, "A", 50))
+        self.assertEqual(uit["onbekende_criteria"], "Renovatiepotentie")
+        self.assertEqual(selectie.klasse(75, CFG)[0], "A")
+
+    def test_recent_verkocht_alleen_de_betrouwbaarheid(self):
+        uit = eigendom.pas_toe(self.LEAD, eigendom.regel(date(2020, 1, 1), VANDAAG, S), CFG)
+        self.assertEqual((uit["leadscore"], uit["klasse"], uit["betrouwbaarheid"]), (65, "B", 50))
+
+    def test_onbekend_of_al_meegeteld_verandert_niets(self):
+        self.assertEqual(eigendom.pas_toe(self.LEAD, eigendom.regel(None, VANDAAG, S), CFG), self.LEAD)
+        al = {**self.LEAD, "onbekende_criteria": "Renovatiepotentie"}
+        self.assertEqual(eigendom.pas_toe(al, eigendom.regel(date(2001, 1, 1), VANDAAG, S), CFG), al)
+
+    def test_nooit_boven_de_schaal(self):
+        uit = eigendom.pas_toe({**self.LEAD, "leadscore": 95}, eigendom.regel(date(2001, 1, 1), VANDAAG, S), CFG)
+        self.assertEqual(uit["leadscore"], 100)
+
+
+# ------------------------------------------------------------------ de top 20 en /api/eigendom
+import http.client  # noqa: E402
+import tempfile  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
+import bewaard  # noqa: E402
+import serve  # noqa: E402
+import top20  # noqa: E402
+from test_serve import GEHEIM, Server  # noqa: E402
+
+KOP = "bag_pand_id;hoofdadres;woonplaats;leadscore;klasse;betrouwbaarheid;onbekende_criteria;datapeildatum;bag_viewer_url"
+ONBEKEND = "Eigendom langer dan 15 jaar | Renovatiepotentie"
+
+
+def pid(n: int) -> str:
+    return f"0363100000{n:06d}"
+
+
+def werklijst(output: Path, scores: list[int]) -> list[str]:
+    rijen = [KOP] + [f"{pid(i)};Straat {i}, Amsterdam;Amsterdam;{s};C;40;{ONBEKEND};2026-11-01;https://x"
+                     for i, s in enumerate(scores, start=1)]
+    (output / "werklijst_nederland_2026-11.csv").write_text("\n".join(rijen) + "\n", encoding="utf-8-sig")
+    return [pid(i) for i in range(1, len(scores) + 1)]
+
+
+class Top(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.map = Path(t.name)
+        (self.map / "output").mkdir()
+        self.antwoorden = betaald.Antwoorden(self.map / "opgezocht_betaald.json")
+        self.klok = lambda: datetime(2026, 12, 10, 9, tzinfo=timezone.utc).timestamp()
+        self.log = []
+
+    def top(self):
+        return top20.Top(self.map / "top20.json", bewaard.Opslag(self.map / "bewaard.json"), BASIS / "config.yaml",
+                         self.map / "output", klok=self.klok, antwoorden=self.antwoorden,
+                         log=lambda *a, **k: self.log.append(a[0]))
+
+    def test_een_bewaard_antwoord_telt_mee_in_score_klasse_en_volgorde(self):
+        ids = werklijst(self.map / "output", [60] * 25)
+        self.antwoorden.zet("koopsom", ids[24], "2026-12-10T10:00:00+01:00", koopsom("2001-05-01")["resultaat"])
+        self.antwoorden.zet("koopsom", ids[0], "2026-12-10T10:00:00+01:00", koopsom("2020-05-01")["resultaat"])
+        s = self.top().stand()
+        self.assertEqual(s["ids"][0], ids[24])                 # 70 > 60: komt binnen en staat bovenaan
+        eerste = s["top"][0]
+        self.assertEqual((eerste["leadscore"], eerste["klasse"], eerste["betrouwbaarheid"]), (70, "A", 50))
+        self.assertEqual((eerste["eigendom"]["verdiend"], eerste["eigendom"]["datum"]), (10, "2001-05-01"))
+        recent = next(r for r in s["top"] if r["id"] == ids[0])
+        self.assertEqual((recent["leadscore"], recent["betrouwbaarheid"], recent["eigendom"]["zekerheid"]),
+                         (60, 50, "geverifieerd"))
+        self.assertIsNone(s["top"][5]["eigendom"])              # geen antwoord: onbekend, zoals nu
+
+    def test_een_antwoord_dat_later_komt_verandert_de_volgorde_meteen(self):
+        ids = werklijst(self.map / "output", [60, 59, 58])
+        t = self.top()
+        self.assertEqual(t.stand()["ids"], ids)
+        self.antwoorden.zet("koopsom", ids[2], "2026-12-10T10:00:00+01:00", koopsom("1999-01-01")["resultaat"])
+        self.assertEqual(t.stand()["ids"], [ids[2], ids[0], ids[1]])   # geen maand- of nachtrun nodig
+
+    def test_onleesbare_antwoorden_eigendom_onbekend_en_een_logregel(self):
+        ids = werklijst(self.map / "output", [60, 59])
+        (self.map / "opgezocht_betaald.json").write_text("kapot", encoding="utf-8")
+        s = self.top().stand()
+        self.assertEqual([r["leadscore"] for r in s["top"]], [60, 59])
+        self.assertEqual(len(self.log), 1)
+        self.assertIn("niet te lezen", self.log[0])
+
+
+class Api(Server):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.volume = Path(t.name)
+        self.omgeving = {**GEHEIM, "RAILWAY_VOLUME_MOUNT_PATH": str(self.volume)}
+        super().setUp()
+        _, koppen, _ = self.inloggen()
+        self.sessie = self.cookie_uit(koppen)[0]
+
+    def get(self, cookie=True):
+        status, _, body = self.vraag("GET", "/api/eigendom", cookie=self.sessie if cookie else None)
+        return status, json.loads(body)
+
+    def test_elk_pand_met_een_datum(self):
+        self.assertEqual(self.get(), (200, {"eigendom": {}}))
+        a = self.server.bewaker.antwoorden
+        a.zet("koopsom", pid(1), "2026-12-10T10:00:00+01:00", koopsom("1950-01-01")["resultaat"])   # de testklok staat in januari 1970
+        a.zet("koopsom", pid(2), "2026-12-10T10:00:00+01:00", koopsom(status="geen")["resultaat"])
+        status, uit = self.get()
+        self.assertEqual(status, 200)
+        self.assertEqual(list(uit["eigendom"]), [pid(1)])
+        r = uit["eigendom"][pid(1)]
+        self.assertEqual((r["verdiend"], r["zekerheid"], r["datum"]), (10, "geverifieerd", "1950-01-01"))
+
+    def test_zonder_inlog_niets(self):
+        self.assertEqual(self.get(cookie=False)[0], 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

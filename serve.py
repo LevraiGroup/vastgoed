@@ -59,6 +59,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import betaald
 import bewaard
+import eigendom
 import leads as leadsmod
 import top20
 
@@ -72,6 +73,7 @@ PAD_PANDEN = "/api/panden"
 PAD_LEADS = "/api/leads"  # leadadministratie (Ayman 12-03), zie leads.py
 PAD_OPGEZOCHT = "/api/opgezocht"  # bewaarde antwoorden van één pand (VA-84, Ayman 12-08); GET, kost nooit iets
 PAD_TOP = "/api/top"  # de gedeelde top 20 (VA-112, Ayman 12-10); GET, zie top20.py
+PAD_EIGENDOM = "/api/eigendom"  # VA-111: de eigendomsregel van elk pand met een gedateerd bewaard antwoord; GET
 MAX_PANDEN_VERZOEK = 2_000_000  # bytes; ruim genoeg om een volle lijst uit een browser over te zetten
 MAX_OPZOEKING = 1024  # bytes; {"bron": ..., "bag_pand_id": ...} is nooit groter
 STANDAARD_POORT = 8000
@@ -570,6 +572,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._opgezocht(kop_alleen)
         if pad == PAD_TOP:
             return self._top(kop_alleen)
+        if pad == PAD_EIGENDOM:
+            return self._eigendom(kop_alleen)
         if pad == "/login":
             if self._ingelogd():
                 return self._doorsturen("/")
@@ -684,6 +688,20 @@ class Handler(SimpleHTTPRequestHandler):
             print(f"LET OP: top 20 niet te bepalen ({type(fout).__name__}: {fout})", flush=True)
             return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "top niet te bepalen"}, kop_alleen)
         self._stuur_json(HTTPStatus.OK, stand, kop_alleen)
+
+    def _eigendom(self, kop_alleen: bool):
+        """VA-111: {"eigendom": {bag_pand_id: regel}} voor elk pand met een gedateerd bewaard antwoord. Nooit een call."""
+        if not self._ingelogd():
+            return self._stuur_json(HTTPStatus.UNAUTHORIZED, {"fout": NIET_INGELOGD}, kop_alleen)
+        if self.bewaker.antwoorden.pad is None or self.top is None:
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "geen opslag"}, kop_alleen)
+        try:
+            ins = top20.lees_config(self.top.config)
+            regels = eigendom.alle_regels(self.bewaker.antwoorden, top20.amsterdamse_dag(self.top.klok()), ins["score"])
+        except Exception as fout:  # noqa: BLE001 - onleesbaar: zeggen, niet raden (geen inhoud in het log)
+            print(f"LET OP: eigendom niet te bepalen ({type(fout).__name__})", flush=True)
+            return self._stuur_json(HTTPStatus.SERVICE_UNAVAILABLE, {"fout": "opslag onleesbaar"}, kop_alleen)
+        self._stuur_json(HTTPStatus.OK, {"eigendom": regels}, kop_alleen)
 
     # ---------------------------------------------------------------- bewaarde panden
     def _panden_lezen(self, kop_alleen: bool):
@@ -824,7 +842,7 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     leads = leadsmod.Opslag(pad_l)
     leads.reden = reden_l
     pad_t, reden_t = top20.opslag_pad(omgeving, BASIS)
-    top = top20.Top(pad_t, opslag, config, output, klok=klok)
+    top = top20.Top(pad_t, opslag, config, output, klok=klok, antwoorden=bewaker.antwoorden)
     top.reden = reden_t or reden
     slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
