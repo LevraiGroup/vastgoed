@@ -326,7 +326,13 @@ score-opbouw en in de kolom `onbekende_criteria`; renovatie en splitsing hebben 
 zijn dus voor elk pand onbekend. Eigendom is onbekend tot er een Kadaster Koopsom-antwoord is bewaard
 (VA-111, `eigendom.py`): laatste verkoop meer dan 15 jaar geleden, of Koopsom zegt "geen verkoop bekend"
 (het register begint in 1993; Ayman 12-10: "Ja, +10"), geeft 10 punten, geverifieerd; een recentere
-verkoop 0, geverifieerd. De server telt dat op bij de score uit de CSV (`/api/top`, `/api/eigendom`). Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
+verkoop 0, geverifieerd. De server telt dat op bij de score uit de CSV (`/api/top`, `/api/eigendom`).
+
+De top 20 (VA-112, `top20.py`, `GET /api/top`) koopt voor elke lead die erin komt één keer vanzelf Kadaster
+Koopsom voor het hoofdadres (VA-114, `topverrijking.py`; Ayman 12-10: "20 per dag, plafond €80"): in een
+achtergronddraad, één tegelijk, door `betaald.py` heen, en het antwoord wordt bewaard zoals bij de knop. Is de
+week vol, dan wordt er tot maandag niets gekocht; een mislukte aankoop wordt hoogstens één keer per dag opnieuw
+geprobeerd. Per lead zegt `verrijkt` in `/api/top` of er een bewaard Koopsom-antwoord is. Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
 `klasse_actie`, `betrouwbaarheid` (de gewichten van de geverifieerde criteria, in procent) en
 `handmatige_controle` (A of A+ onder 50%). De werklijst neemt panden vanaf 40 punten (klasse C).
 Alles staat in `config.yaml` onder `score`, `klassen` en `betrouwbaarheid`.

@@ -17,6 +17,8 @@ bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en ve
 - Een lead in de top blijft er bij een nieuwe maandrun in tot hij behandeld is (N7, Q42); wat hij bij binnenkomst
   had (adres, score, klasse), staat in het bestand, zodat hij te tonen blijft als hij niet meer in de werklijst staat.
 - Binnen de top is de volgorde de huidige leadscore (N6), bij gelijke score de volgorde van de werklijst.
+- Een lead die binnenkomt, krijgt vanzelf Kadaster Koopsom (VA-114, topverrijking.py, in de achtergrond); per
+  lead zegt `verrijkt` of er een bewaard Koopsom-antwoord is ("nog niet verrijkt" op de pagina als dat niet zo is).
 - De huidige leadscore telt een bewaard Kadaster-antwoord mee (VA-111, eigendom.py): ook "best eerst" bij het
   vullen gebruikt hem. Is het bestand met antwoorden onleesbaar, dan telt eigendom als onbekend (0 punten, de
   v1.1-regel) en zegt het log dat.
@@ -191,6 +193,7 @@ class Top:
     def __init__(self, pad: Path | None, bewaard_opslag: bewaard.Opslag, config: Path, output: Path,
                  klok=time.time, antwoorden=None, log=print):
         self.antwoorden = antwoorden   # betaald.Antwoorden (VA-84): de bewaarde Kadaster-antwoorden, voor VA-111
+        self.verrijker = None          # topverrijking.Verrijker (VA-114): krijgt de top na elke bijwerking
         self.log = log
         self.pad = pad
         self.bewaard = bewaard_opslag
@@ -237,15 +240,20 @@ class Top:
                            "maand": WERKLIJST_NAAM.fullmatch(pad.name).group("maand")}
         return self._cache["leads"], self._cache["maand"]
 
-    def _eigendom(self, nu: float, cfg: dict) -> dict:
-        """VA-111: per pand met een gedateerd antwoord of Koopsom "geen verkoop" zijn eigendomsregel. Onleesbaar: geen regels, wel een logregel."""
+    def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str]]:
+        """
+        VA-111: per pand met een gedateerd antwoord of Koopsom "geen verkoop" zijn eigendomsregel; en VA-114: de
+        panden met een bewaard Koopsom-antwoord (verrijkt). Onleesbaar: geen regels, niemand verrijkt, een logregel.
+        """
         if self.antwoorden is None or getattr(self.antwoorden, "pad", None) is None:
-            return {}
+            return {}, set()
         try:
-            return eigendom.alle_regels(self.antwoorden, amsterdamse_dag(nu), cfg)
+            panden = eigendom.per_pand(self.antwoorden)
+            regels = eigendom.regels_uit(panden, amsterdamse_dag(nu), cfg)
         except Exception as fout:  # noqa: BLE001 - dan is eigendom onbekend, 0 punten: nooit geraden
             self.log(f"LET OP: bewaarde antwoorden niet te lezen voor de top 20 ({type(fout).__name__})", flush=True)
-            return {}
+            return {}, set()
+        return regels, {pid for pid, a in panden.items() if eigendom.GEEN_VERKOOP_BRON in a}
 
     # -------------------------------------------------------------- bijwerken
     def stand(self) -> dict:
@@ -260,7 +268,7 @@ class Top:
         dag = amsterdamse_dag(nu)
         with self._slot:
             leads, maand = self._werklijst(ins["gebied"])
-            regels = self._eigendom(nu, ins["score"])
+            regels, verrijkt = self._eigendom(nu, ins["score"])
 
             def huidig(lead: dict, pid: str) -> dict:   # de CSV-waarden plus een bewaard Kadaster-antwoord (VA-111)
                 return eigendom.pas_toe(lead, regels[pid], ins["score"]) if pid in regels else dict(lead)
@@ -304,10 +312,15 @@ class Top:
             data["top"] = top
             if json.dumps(data, sort_keys=True) != oud:
                 self._schrijf(data)
+        if self.verrijker is not None:   # VA-114: kopen gebeurt in de achtergrond; dit wacht nooit op Kadaster
+            try:
+                self.verrijker.meld([r["id"] for r in top], verrijkt)
+            except Exception as fout:  # noqa: BLE001 - de top komt toch
+                self.log(f"LET OP: verrijking van de top 20 niet gemeld ({type(fout).__name__})", flush=True)
         return {
             "ids": [r["id"] for r in top],
             "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **nu_lead[r["id"]],
-                     "eigendom": regels.get(r["id"])} for r in top],
+                     "eigendom": regels.get(r["id"]), "verrijkt": r["id"] in verrijkt} for r in top],
             "nog_vandaag": max(0, ins["per_dag"] - data["binnen_vandaag"]),
             "binnen_vandaag": data["binnen_vandaag"],
             "grootte": ins["grootte"],

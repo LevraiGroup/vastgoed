@@ -27,7 +27,8 @@ altijd door de bewaker in betaald.py (plafond 8000 cent per ISO-week, prijzen in
 Bewaarde en verborgen panden staan op de server (Ayman 11-17), via GET en POST /api/panden, alleen
 met een geldige sessie. Het bestand staat in VASTGOED_BEWAARD of anders in bewaard.json op het
 Railway-volume (RAILWAY_VOLUME_MOUNT_PATH); zie bewaard.py.
-De top 20 (VA-112) via GET /api/top: VASTGOED_TOP, anders top20.json op hetzelfde volume; zie top20.py.
+De top 20 (VA-112) via GET /api/top: VASTGOED_TOP, anders top20.json op hetzelfde volume; zie top20.py. Wie erin
+komt, krijgt één keer vanzelf Kadaster Koopsom (VA-114, topverrijking.py, achtergronddraad, door betaald.py heen).
 
 Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"): staat in
 config.yaml `betaalslot.actief` op true, dan geeft de server op elk pad alleen de slotpagina, ingelogd
@@ -62,6 +63,7 @@ import bewaard
 import eigendom
 import leads as leadsmod
 import top20
+import topverrijking
 
 BASIS = Path(__file__).resolve().parent
 DESIGN = BASIS / "design"
@@ -831,7 +833,7 @@ class Server(ThreadingHTTPServer):
 def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
                 omgeving: dict[str, str] | None = None, klok=time.time, config: Path = CONFIG,
                 output: Path = OUTPUT, bronnen: dict[str, betaald.Bron] | None = None,
-                log=None, betaalslot: bool | None = None) -> ThreadingHTTPServer:
+                log=None, betaalslot: bool | None = None, verrijk_start: bool = True) -> ThreadingHTTPServer:
     """Een server die `map_` alleen na inloggen serveert, met de bewaker voor betaalde opzoekingen."""
     omgeving = omgeving if omgeving is not None else dict(os.environ)
     instellingen = Instellingen(omgeving)
@@ -850,6 +852,9 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     pad_t, reden_t = top20.opslag_pad(omgeving, BASIS)
     top = top20.Top(pad_t, opslag, config, output, klok=klok, antwoorden=bewaker.antwoorden)
     top.reden = reden_t or reden
+    if top.aan and bewaker.grootboek.pad is not None:   # VA-114: Koopsom voor wie in de top komt, in de achtergrond
+        top.verrijker = topverrijking.Verrijker(bewaker, klok=klok, log=log or functools.partial(print, flush=True),
+                                                start=verrijk_start)
     slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
                                 sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag,
