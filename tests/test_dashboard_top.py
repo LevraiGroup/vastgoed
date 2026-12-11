@@ -147,6 +147,20 @@ class Bron(unittest.TestCase):
         # Alleen een geslaagde schrijfactie op de server laat de top opnieuw vragen.
         self.assertIn("else if (server) opgeslagen.forEach(f => f(id)); }); }", blok())
 
+    def test_alleen_de_top_te_zien(self):
+        # Ayman 12-11: "ik wil ook alleen maar de top 20 zien en niet alle 500". Filters, Bewaar-balk en kaarten
+        # staan in één wikkel die verdwijnt zodra de top van de server er staat, met het aantal en de zin in de kop.
+        for html in (T, (HIER.parent / "design" / "index.html").read_text(encoding="utf-8")):
+            wl = html[html.index('<div class="wl">'):html.index('<p class="foothint">')]
+            rest = wl.index('<div class="wl-rest" id="wlRest">')
+            self.assertLess(wl.index('<!-- einde TOP 20 -->' if html is not T else "__TOP__"), rest)
+            for el in ('id="bwBalk"', 'id="leads"', 'class="schildwacht"'):
+                self.assertLess(rest, wl.index(el))
+            self.assertEqual(wl.count("<div"), wl.count("</div>"))
+            self.assertIn(".wl-rest[hidden]{display:none}", html)
+        self.assertIn('for (const el of [$("wlRest"), $("secmeta"), ', top_js())
+        self.assertIn("if (el) el.hidden = true;", top_js())
+
     def test_status_en_focus_in_het_blok(self):
         js = blok()
         self.assertIn('inTop = !inPand && !!b.closest("#top20")', js)

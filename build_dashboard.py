@@ -3005,6 +3005,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
   .top-blok{margin:0 0 22px;padding:16px 18px 18px;border-radius:14px;border:1px solid var(--ring);
     background:color-mix(in srgb,var(--s1) 6%,var(--surface));box-shadow:var(--shadow)}
   .top-blok[hidden]{display:none}
+  .wl-rest[hidden]{display:none}
   .top-kop h3{margin:0 0 4px;font-size:16px;font-weight:700}
   .top-zin{margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--ink-2);max-width:72ch}
   .top-melding{margin:0 0 12px;padding:10px 14px;border-radius:9px;font-size:13.5px;color:var(--ink);
@@ -3118,6 +3119,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
         <p class="kop-zin">__KOP_LIJST_ZIN__</p>
       </header>
       <div class="wl">__TOP__
+        <div class="wl-rest" id="wlRest">
         __FILTER__
         <!-- BEWAREN EN VERBERGEN (VA-90) -->
         <div class="bw-balk" id="bwBalk">
@@ -3129,6 +3131,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
         <!-- einde BEWAREN EN VERBERGEN -->
         <div class="grid" id="leads"></div>__SLOT__
         <div class="schildwacht" aria-hidden="true"></div>
+        </div>
       </div>
 
       <p class="foothint">
@@ -4398,6 +4401,9 @@ const TOP = (() => {
     let plek = lijst.firstElementChild;   // ter plekke, zoals de werklijst: wat blijft, wordt niet opnieuw opgehangen
     for (const k of wil) { if (k === plek) plek = plek.nextElementSibling; else lijst.insertBefore(k, plek); }
     lijst.hidden = !wil.length; blok.hidden = false;
+    // Ayman 12-11: "ik wil ook alleen maar de top 20 zien en niet alle 500". Staat de top van de server er, dan
+    // verdwijnen de rest van de werklijst (filters, kaarten) en de kop met zijn aantal. Zonder server: zoals vroeger.
+    for (const el of [$("wlRest"), $("secmeta"), blok.closest(".deel") && blok.closest(".deel").querySelector(".kop-zin")]) if (el) el.hidden = true;
     if (oud.size !== ids.size || [...ids].some(id => !oud.has(id))) luisteraars.forEach(f => f());   // de werklijst hertekent
   }
   function haal() {
