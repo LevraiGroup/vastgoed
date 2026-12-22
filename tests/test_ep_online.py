@@ -370,6 +370,40 @@ class Ophalen(unittest.TestCase):
         self.assertIn("HTTP 401", err)
         self.assertEqual(scan(NEPSLEUTEL, [Path(self.tmp.name)], out, err), [])
 
+    def controleer(self, sleutel: str | None, actief=True, api=None):
+        """controleer_sleutel() zoals gpkg_ophalen.py hem aanroept; geeft wat hij op het scherm zet."""
+        cfg = selectie.load_config()
+        cfg["bronnen"]["energielabel"].update(api_url=api or self.api, actief=actief)
+        omgeving = {k: v for k, v in os.environ.items() if k != ep_online.SLEUTEL_VAR}
+        if sleutel is not None:
+            omgeving[ep_online.SLEUTEL_VAR] = sleutel
+        with mock.patch.dict(os.environ, omgeving, clear=True), contextlib.redirect_stdout(io.StringIO()) as uit:
+            ep_online.controleer_sleutel(cfg, self.map, timeout=5)
+        return uit.getvalue()
+
+    def test_sleutel_vooraf_goed_of_niet_nodig(self):
+        self.assertEqual(self.controleer(NEPSLEUTEL), "")
+        self.assertEqual(len(NepEpOnline.verzoeken), 1)   # alleen de vraag, geen download
+        self.controleer(None, actief=False)
+        (self.map / "energielabel").mkdir(parents=True)
+        (self.map / "energielabel" / ZIPNAAM).write_bytes(b"x")
+        self.controleer(None)                             # het maandbestand is er al: de maandrun koppelt dat
+        self.assertEqual(len(NepEpOnline.verzoeken), 1)
+
+    def test_sleutel_vooraf_ontbreekt_of_geweigerd(self):
+        for sleutel in (None, " "):
+            with self.assertRaisesRegex(ep_online.SleutelFout, "EP_ONLINE_API_KEY ontbreekt"):
+                self.controleer(sleutel)
+        self.assertEqual(NepEpOnline.verzoeken, [])
+        with self.assertRaisesRegex(ep_online.SleutelFout, "HTTP 401") as fout:
+            self.controleer("verkeerd-" + NEPSLEUTEL)
+        self.assertNotIn(NEPSLEUTEL, str(fout.exception))
+
+    def test_ep_online_even_weg_houdt_de_nacht_niet_tegen(self):
+        uit = self.controleer(NEPSLEUTEL, api="http://127.0.0.1:9/api/v5")
+        self.assertIn("LET OP: EP-online antwoordt nu niet", uit)
+        self.assertNotIn(NEPSLEUTEL, uit)
+
     def test_afwijkende_kolommen_publiceren_niets(self):
         z = maak_zip(Path(self.tmp.name) / "x.zip", csv_tekst(list(ep_online.KOLOMMEN) + ["Pand_extra"]))
         NepEpOnline.zip_bytes = z.read_bytes()

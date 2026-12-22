@@ -5,6 +5,7 @@ gegevens; geen sleutel, geen netwerk.
 """
 import json
 import re
+import shutil
 import socket
 import sys
 import tempfile
@@ -101,7 +102,9 @@ class Adressen(unittest.TestCase):
     def test_dezelfde_adressen_uit_de_csv_als_op_de_pagina(self):
         # De pagina krijgt ze uit data/panden_*.json (build_dashboard), de server uit output/*.csv (betaald.py).
         import build_dashboard as bd
-        pand = betaald.lees_panden(BASIS / "output")["0503100000020062"]  # Achterom 59A, 11 adressen
+        with tempfile.TemporaryDirectory() as tmp:   # alleen het Delftse bestand: dat verandert niet met een nieuwe maand
+            shutil.copy(BASIS / "output" / "mastervoorraad_delft.csv", tmp)
+            pand = betaald.lees_panden(Path(tmp))["0503100000020062"]  # Achterom 59A, 11 adressen
         self.assertEqual([s for s, _ in bd.eigenaar_adressen_lead(pand)], eigenaar.adres_sleutels(pand))
         self.assertEqual(len(eigenaar.adres_sleutels(pand)), 11)
 

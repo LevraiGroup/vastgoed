@@ -268,7 +268,7 @@ class Achtergrond(Basis):
         klaar = threading.Event()
 
         def wacht_op_twintig():
-            for _ in range(500):
+            for _ in range(3000):   # hoogstens een minuut; klaar zodra het klopt (op een drukke machine duurt het langer)
                 if len(self.posten()) == 20 and all(self.top.verrijker.verrijkt(i) for i in self.ids[:20]):
                     klaar.set()
                     return

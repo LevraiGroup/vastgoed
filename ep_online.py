@@ -89,6 +89,10 @@ class EpFout(RuntimeError):
     """Het commando kan niet verder. De melding bevat nooit de sleutel of de downloadlink."""
 
 
+class SleutelFout(EpFout):
+    """De sleutel ontbreekt of EP-online weigert hem: opnieuw proberen helpt niet, iemand moet hem (opnieuw) zetten."""
+
+
 def _norm(kolom: str) -> str:
     return re.sub(r"\s+", " ", kolom.strip()).lower()
 
@@ -216,6 +220,38 @@ def _netwerkfout(fout: BaseException) -> str:
     return fout.__class__.__name__
 
 
+def _sleutel() -> str:
+    sleutel = os.environ.get(SLEUTEL_VAR, "").strip()
+    if not sleutel:
+        raise SleutelFout(f"De omgevingsvariabele {SLEUTEL_VAR} ontbreekt of is leeg. Zonder sleutel kan het "
+                          "maandbestand van EP-online niet worden opgehaald; niets gedownload. Zet hem als repository "
+                          "secret op GitHub (nachtrun) of als variabele van de dienst op Railway (README, Nachtrun).")
+    return sleutel
+
+
+def controleer_sleutel(cfg: dict, data: Path, timeout: float = 60) -> None:
+    """
+    Vóór de grote download van de nacht (gpkg_ophalen.py): kan de maandrun straks aan zijn labels komen? SleutelFout
+    als de sleutel ontbreekt of geweigerd wordt. Met het label uit, of zonder sleutel maar met een maandbestand in de
+    map (maandrun.label_overslaan), is er niets nodig. Een andere fout van EP-online houdt de nacht niet tegen: die
+    kan over een paar uur weg zijn.
+    """
+    if not energielabels.instellingen(cfg)["actief"]:
+        return
+    try:
+        downloadinfo(cfg["bronnen"]["energielabel"]["api_url"], _sleutel(), timeout)
+    except SleutelFout:
+        if not os.environ.get(SLEUTEL_VAR, "").strip():
+            try:
+                nieuwste_zip(energielabels.map_voor(cfg["bronnen"]["energielabel"]["map"], data))
+                return
+            except EpFout:
+                pass
+        raise
+    except EpFout as fout:
+        print(f"LET OP: EP-online antwoordt nu niet ({fout}) De maandrun probeert het straks opnieuw.", flush=True)
+
+
 def downloadinfo(api_url: str, sleutel: str, timeout: float) -> dict:
     """Het antwoord van DownloadInfo voor het CSV-totaalbestand: bestandsnaam en tijdelijke downloadlink."""
     verzoek = urllib.request.Request(f"{api_url.rstrip('/')}/Mutatiebestand/DownloadInfo?fileType=csv",
@@ -224,7 +260,8 @@ def downloadinfo(api_url: str, sleutel: str, timeout: float) -> dict:
         with urllib.request.urlopen(verzoek, timeout=timeout) as antwoord:
             info = json.loads(antwoord.read().decode("utf-8"))
     except (urllib.error.URLError, http.client.HTTPException, OSError) as fout:
-        raise EpFout(f"EP-online gaf geen downloadinformatie: {_netwerkfout(fout)}.") from None
+        soort = SleutelFout if getattr(fout, "code", None) in (401, 403) else EpFout
+        raise soort(f"EP-online gaf geen downloadinformatie: {_netwerkfout(fout)}.") from None
     except ValueError:
         raise EpFout("EP-online gaf downloadinformatie die geen leesbare JSON is.") from None
     if not isinstance(info, dict) or not isinstance(info.get("bestandsnaam"), str) \
@@ -257,11 +294,7 @@ def _download(url: str, deel: Path, timeout: float) -> int:
 
 def ophalen(map_: Path, api_url: str, timeout: float = 120) -> dict:
     """Het nieuwste CSV-totaalbestand naar de map, compleet of niet. EpFout als het niet lukt."""
-    sleutel = os.environ.get(SLEUTEL_VAR, "").strip()
-    if not sleutel:
-        raise EpFout(f"De omgevingsvariabele {SLEUTEL_VAR} ontbreekt of is leeg. Zonder sleutel kan het "
-                     "maandbestand van EP-online niet worden opgehaald; niets gedownload. Op Railway staat "
-                     "hij als variabele van de dienst.")
+    sleutel = _sleutel()
     url = ""
     try:
         info = downloadinfo(api_url, sleutel, timeout)
@@ -289,7 +322,7 @@ def ophalen(map_: Path, api_url: str, timeout: float = 120) -> dict:
         return {**r, "uitkomst": "gedownload", "bytes": n,
                 "melding": f"Totaalbestand binnen: {naam} ({nl_tal(n)} bytes), kolomcontrole geslaagd."}
     except EpFout as fout:
-        raise EpFout(_zonder_geheimen(str(fout), sleutel, url)) from None
+        raise type(fout)(_zonder_geheimen(str(fout), sleutel, url)) from None
 
 
 # --------------------------------------------------------------------------------------- koppel

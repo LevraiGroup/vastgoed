@@ -13,7 +13,9 @@ Volgorde, elke nacht:
 2. De eigen checkout (nacht.checkout; nooit de werkmap van het team en nooit een worktree) wordt
    precies origin/<tak>: fetch, reset --hard, clean. Bestaat hij nog niet, dan wordt hij gekloond.
 3. In die checkout, met de datamap als VASTGOED_DATA:
-   - gpkg_ophalen.py (VA-72). Faalt hij, dan stopt de nacht. Behalve als zijn uitkomst van deze nacht
+   - gpkg_ophalen.py (VA-72). Is er een nieuwere GeoPackage, dan kijkt hij eerst of de sleutel van EP-online er
+     is en werkt (--labelsleutel), en een afgebroken download probeert hij dezelfde nacht opnieuw. Faalt hij, dan
+     stopt de nacht. Behalve als zijn uitkomst van deze nacht
      'niet_nieuwer' is: een compleet gedownload .deel waarvan de last_change niet nieuwer is (VA-74
      criterium 11). Dan wordt de maandrun overgeslagen, gaat de controle van de werklijst door, en
      staat er een LET OP in het statusbestand en het logboek. Het .deel blijft staan.
@@ -311,13 +313,29 @@ def gebouwd_in_git(checkout: Path) -> str | None:
     return max(datums) if datums else None
 
 
+def gezien_in_git(checkout: Path) -> str | None:
+    """
+    'JJJJ-MM-DD/bytes' van de GeoPackage in de feed die de laatste gepubliceerde nacht verwerkte, uit zijn
+    statusbestand (gpkg_ophalen.py --gezien). Gepubliceerd betekent: de maand is eruit gebouwd, of hij bleek niet nieuwer.
+    Zijn datum kan later zijn dan die in het bestand zelf (gebouwd_in_git); zonder deze zou dezelfde GeoPackage elke nacht
+    opnieuw binnenkomen.
+    """
+    g = (lees_json(checkout / STATUS) or {}).get("geopackage")
+    if not isinstance(g, dict):
+        return None
+    gezien = f"{g.get('feed_datum')}/{g.get('feed_lengte')}"
+    return gezien if re.fullmatch(r"\d{4}-\d{2}-\d{2}/\d+", gezien) else None
+
+
 def stappen(checkout: Path, ins: dict, data: Path, p: dict[str, Path]) -> dict:
     """VA-72, VA-73 en VA-75. Geeft wat ze vonden; NachtFout bij de eerste stap die de nacht stopt."""
     uit: dict = {"waarschuwingen": []}
     begin = datetime.now(timezone.utc)
-    gebouwd = gebouwd_in_git(checkout)
+    gebouwd, gezien = gebouwd_in_git(checkout), gezien_in_git(checkout)
     code, regels = stap(STAP_GPKG, ["--bron", str(p["bron"]), "--resultaat", str(p["gpkg_resultaat"]),
-                                    *(["--gebouwd", gebouwd] if gebouwd else [])], checkout, ins, data)
+                                    "--labelsleutel", str(data),
+                                    *(["--gebouwd", gebouwd] if gebouwd else []),
+                                    *(["--gezien", gezien] if gezien else [])], checkout, ins, data)
     gpkg = lees_json(p["gpkg_resultaat"])
     vast = code != 0 and _van_deze_nacht(gpkg, begin, "gecontroleerd_om") and gpkg.get("uitkomst") == VAST_DEEL
     if code != 0 and not vast:
@@ -374,7 +392,8 @@ def status(vorige: dict | None, uit: dict, nacht: str, nu: str, checkout: Path) 
             "laatst_geslaagd_om": gpkg.get("gecontroleerd_om") if uit.get("gpkg_geslaagd")
             else vorige_gpkg.get("laatst_geslaagd_om"),
             "uitkomst": gpkg.get("uitkomst"), "melding": gpkg.get("melding"),
-            "feed_datum": gpkg.get("feed_datum"), "nieuwste_op_schijf": gpkg.get("nieuwste_op_schijf"),
+            "feed_datum": gpkg.get("feed_datum"), "feed_lengte": gpkg.get("feed_lengte"),
+            "nieuwste_op_schijf": gpkg.get("nieuwste_op_schijf"),
         },
         "werklijstcontrole": {
             "laatst_geslaagd_om": controle.get("gecontroleerd_om"),

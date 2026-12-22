@@ -10,7 +10,12 @@ die het patroon bag-light_*.gpkg van ingest_gpkg.py niet raakt. Pas als het aant
 aan de length van de feed en aan de Content-Length van PDOK, en de eigen gpkg_contents.last_change
 van het bestand nieuwer is dan het nieuwste bestand op schijf, krijgt het zijn eindnaam
 bag-light_<datum>.gpkg (datum zoals VA-34: last_change in Nederlandse tijd). Anders blijft het
-deelbestand staan; de volgende nacht gaat verder waar hij stopte (HTTP Range) of begint opnieuw.
+deelbestand staan; de volgende poging gaat verder waar hij stopte (HTTP Range) of begint opnieuw.
+
+Breekt de download af, dan probeert hij het dezelfde nacht opnieuw: hoogstens geopackage.pogingen keer, met
+geopackage.wacht_sec ertussen (2026-12-22: op GitHub Actions begint elke nacht met een lege schijf, dus een
+volgende nacht zou weer bij nul beginnen). Met --labelsleutel (de nachtrun) kijkt hij vlak vóór de download of de
+sleutel van EP-online er is en werkt; zo niet, dan stopt hij meteen in plaats van na 7,8 GB in de maandrun.
 
 Er wordt nooit een bestand verwijderd of overschreven. Onder de vrije-ruimtegrens
 (geopackage.min_vrij_gb) wordt niets gedownload. De uitkomst gaat naar geopackage.resultaat
@@ -39,7 +44,10 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
+import energielabels
+import ep_online
 import ingest_gpkg
 import snapshots
 from selectie import load_config, nl_tal
@@ -50,7 +58,7 @@ GPKG_TYPE = "application/geopackage+sqlite3"
 NAAM_RE = re.compile(r"bag-light_(\d{4}-\d{2}-\d{2})\.gpkg")  # de eindnaam die ingest_gpkg.py leest
 BLOK = 1 << 20
 GB = 10 ** 9
-SLEUTELS = ("atom_url", "bron_map", "resultaat", "min_vrij_gb")  # alle verplicht in config.yaml geopackage
+SLEUTELS = ("atom_url", "bron_map", "resultaat", "min_vrij_gb", "pogingen", "wacht_sec")  # alle verplicht in config.yaml geopackage
 
 
 class GpkgFout(RuntimeError):
@@ -196,8 +204,26 @@ def download(href: str, deel: Path, lengte: int, timeout: float) -> int:
     return overgedragen
 
 
+def _download_met_herhaling(entry: FeedEntry, deel: Path, timeout: float, pogingen: int, wacht_sec: float,
+                            r: dict) -> None:
+    """download(), en bij 'onvolledig' opnieuw vanaf waar hij was, tot 'pogingen' op is. Telt de bytes en pogingen in r."""
+    for poging in range(1, pogingen + 1):
+        r["pogingen"] = poging
+        try:
+            r["bytes_overgedragen"] += download(entry.href, deel, entry.lengte, timeout)
+            return
+        except GpkgFout as fout:
+            r["bytes_overgedragen"] += fout.bytes
+            fout.bytes = 0  # al geteld
+            if fout.uitkomst != "onvolledig" or poging == pogingen:
+                raise
+            print(f"Poging {poging} van {pogingen}: {fout} Over {wacht_sec:g} s verder.", flush=True)
+            time.sleep(wacht_sec)
+
+
 def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 60,
-               gebouwd: str | None = None) -> tuple[dict, int]:
+               gebouwd: str | None = None, pogingen: int = 1, wacht_sec: float = 0,
+               vooraf: Callable[[], None] | None = None, gezien: str | None = None) -> tuple[dict, int]:
     """
     De controle en zo nodig de download. Geeft (resultaat, exitcode). Een onbereikbare of
     onleesbare feed geeft GpkgFout: dan is er niets gedaan en wordt er niets geschreven.
@@ -205,9 +231,19 @@ def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 6
     'gebouwd' (JJJJ-MM-DD, VA-77) is de datum van de GeoPackage waaruit de gepubliceerde werklijst al is
     gebouwd. Op een machine zonder blijvende schijf (GitHub Actions) staat die GeoPackage niet in de
     bronmap; dan geldt 'gebouwd' als het nieuwste bestand, zodat niet elke nacht 7,8 GB binnenkomt.
+
+    'gezien' (JJJJ-MM-DD/bytes) is de datum en de lengte in de feed die een eerdere nacht al heeft verwerkt. De datum
+    in de feed kan later zijn dan die in het bestand zelf (december 2026: feed 8 december, last_change 1 december); met
+    alleen 'gebouwd' zou hetzelfde bestand elke nacht opnieuw binnenkomen. De lengte hoort erbij omdat PDOK de feed
+    soms bijwerkt vóór het bestand: komt het echte bestand later, dan is de lengte anders en telt het als nieuw.
+
+    'vooraf' draait alleen als er iets te downloaden is, en vlak daarvoor: gooit het een EpFout, dan wordt er niets
+    gedownload.
     """
     if gebouwd is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", gebouwd):
         raise GpkgFout("ongeldige_invoer", f"--gebouwd moet JJJJ-MM-DD zijn, niet {gebouwd!r}.")
+    if gezien is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}/\d+", gezien):
+        raise GpkgFout("ongeldige_invoer", f"--gezien moet JJJJ-MM-DD/bytes zijn, niet {gezien!r}.")
     r: dict = {"gecontroleerd_om": datetime.now().astimezone().isoformat(timespec="seconds"),
                "feed_url": feed_url, "bron_map": str(bron)}
     entry, n_feed = haal_feed(feed_url, timeout)
@@ -225,6 +261,9 @@ def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 6
                 else f"gebouwde maand is die van {nieuwste} (--gebouwd)")
         return klaar("geen_nieuwere", f"Geen nieuwere GeoPackage: PDOK meldt {entry.datum}, het nieuwste "
                      f"{waar}. Niets gedownload.", 0)
+    if gezien == f"{entry.datum}/{entry.lengte}":
+        return klaar("geen_nieuwere", f"Geen nieuwere GeoPackage: PDOK meldt nog hetzelfde bestand van {entry.datum}, en "
+                     "dat is een eerdere nacht al verwerkt (--gezien). Niets gedownload.", 0)
 
     bron.mkdir(parents=True, exist_ok=True)
     deel = bron / f"bag-light.gpkg.{entry.datum}.deel"
@@ -234,13 +273,17 @@ def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 6
         return klaar("te_weinig_ruimte", f"Te weinig vrije ruimte voor de GeoPackage van {entry.datum}: "
                      f"{_gb(vrij)} GB vrij, {_gb(nodig)} GB nodig (geopackage.min_vrij_gb). "
                      "Niets gedownload en niets verwijderd.", 1)
+    if vooraf is not None:
+        try:
+            vooraf()
+        except (ep_online.EpFout, energielabels.LabelFout) as fout:
+            return klaar("geen_labelsleutel", f"FOUT: er is een GeoPackage van {entry.datum}, maar de maandrun kan niet aan "
+                         f"zijn energielabels komen. {fout} De GeoPackage is niet gedownload.", 1)
     r["deelbestand"] = deel.name
     try:
-        n = download(entry.href, deel, entry.lengte, timeout)
-        r["bytes_overgedragen"] += n
+        _download_met_herhaling(entry, deel, timeout, pogingen, wacht_sec, r)
         datum = gpkg_datum(deel)
     except GpkgFout as fout:
-        r["bytes_overgedragen"] += fout.bytes
         return klaar(fout.uitkomst, f"{fout} Het deelbestand {deel.name} blijft staan voor de volgende "
                      f"nacht (nu {nl_tal(deel.stat().st_size if deel.exists() else 0)} bytes, "
                      f"was {nl_tal(al_binnen)}).", 1)
@@ -280,16 +323,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resultaat", type=Path, default=ins["resultaat"], help="JSON met de uitkomst")
     parser.add_argument("--min-vrij-gb", type=float, default=ins["min_vrij_gb"], help="vrije ruimte vooraf")
     parser.add_argument("--gebouwd", help="JJJJ-MM-DD: de GeoPackage waaruit de werklijst al gebouwd is (VA-77)")
+    parser.add_argument("--gezien", help="JJJJ-MM-DD/bytes: datum en lengte in de feed die een eerdere nacht al verwerkte")
+    parser.add_argument("--labelsleutel", type=Path, metavar="DATAMAP",
+                        help="vlak voor een download: stop als de sleutel van EP-online ontbreekt of geweigerd wordt "
+                             "en er geen maandbestand in deze datamap staat")
     args = parser.parse_args(argv)
     begin = time.monotonic()
     try:
-        r, code = controleer(args.feed, args.bron, args.min_vrij_gb, gebouwd=args.gebouwd)
+        r, code = controleer(args.feed, args.bron, args.min_vrij_gb, gebouwd=args.gebouwd, gezien=args.gezien,
+                             pogingen=int(ins["pogingen"]), wacht_sec=float(ins["wacht_sec"]),
+                             vooraf=(lambda: ep_online.controleer_sleutel(load_config(), args.labelsleutel))
+                             if args.labelsleutel else None)
     except GpkgFout as fout:
         print(f"FOUT: {fout} Niets gedownload en niets geschreven.", file=sys.stderr)
         return 1
     r["seconden"] = round(time.monotonic() - begin, 1)
     schrijf_resultaat(args.resultaat, r)
-    print(r["melding"], file=sys.stdout if code == 0 else sys.stderr)
+    # Met FOUT ervoor vindt nacht.py de reden voor zijn logboek; anders stond daar alleen de regel hieronder.
+    print(r["melding"] if code == 0 or r["melding"].startswith("FOUT") else f"FOUT: {r['melding']}",
+          file=sys.stdout if code == 0 else sys.stderr)
     print(f"Gecontroleerd in {r['seconden']:.1f} s; ".replace(".", ",")
           + f"{nl_tal(r['bytes_overgedragen'])} bytes overgedragen. Uitkomst -> {args.resultaat}")
     return code

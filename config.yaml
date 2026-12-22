@@ -17,6 +17,8 @@ geopackage:
   bron_map: "data/bron"                               # hier staan de bag-light_<datum>.gpkg
   resultaat: "data/bron/controle_geopackage.json"     # uitkomst van de laatste controle (VA-74)
   min_vrij_gb: 25                                     # GeoPackage (7,8 GB) + snapshot (2,9 GB) + marge
+  pogingen: 6                                         # zo vaak per nacht: een afgebroken download gaat verder waar hij was
+  wacht_sec: 60                                       # wachttijd tussen twee pogingen
 
 # === MAANDRUN (VA-73) =============================================================
 # python maandrun.py bouwt uit het nieuwste bag-light_<datum>.gpkg in geopackage.bron_map de landelijke
@@ -174,6 +176,8 @@ locaties:
 # Onbekend levert 0 punten op, maar staat per pand apart in de score-opbouw.
 score:
   formule: "levrai-2026-12"       # naam van deze puntentelling; verandert hij, dan begint de top op de server opnieuw (top20.py)
+  formule_vanaf: "2026-11"        # JJJJ-MM: de eerste werklijst met deze telling. Alleen lijsten vanaf hier schuiven door naar een
+                                  # volgende maand (top20.py). Verandert 'formule', zet dan hier de eerste maand met de nieuwe telling
   locatie: {hoogste: 25, secundair: 19}
   leegstand: 20
   leegstand_bag_telt: true        # BAG 'buiten gebruik' telt als leegstand, gemarkeerd als indicatief

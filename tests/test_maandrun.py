@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -80,10 +81,25 @@ class Keten(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.project = self.tmp / "project"
         shutil.copytree(PROJECT, self.project, ignore=NEGEER)
+        self.terug_naar_november()
         self.bron = self.tmp / "volume" / "bron"
         self.data = self.tmp / "volume" / "data"
         self.bron.mkdir(parents=True)
         self.resultaat = self.tmp / "volume" / "maandrun.json"
+
+    def terug_naar_november(self):
+        """
+        Deze tests bouwen december. Staat die maand (of een latere) al in git, dan is hij voor de kopie weg: de nachtrun
+        zet een nieuwe maand neer en draait daarna deze tests.
+        """
+        maand = DATUM[:7]
+        for p in (self.project / "output").glob("werklijst_nederland_*.csv"):
+            if p.stem[-7:] >= maand:
+                p.unlink()
+        register = self.project / "register" / "geleverde_panden.csv"
+        kop, *regels = register.read_bytes().splitlines(keepends=True)
+        register.write_bytes(kop + b"".join(r for r in regels if not (
+            b"werklijst_nederland_" in r and re.search(rb"werklijst_nederland_(\d{4}-\d{2})", r).group(1).decode() >= maand)))
 
     def label_uit(self):
         """Het energielabel uit in de kopie: dan is er geen labelbestand per snapshot nodig (VA-58)."""

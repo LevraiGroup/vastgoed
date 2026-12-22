@@ -20,6 +20,10 @@ bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en ve
 - De kandidaten zijn de leads van de nieuwste werklijst (output/werklijst_<gebied>_<JJJJ-MM>.csv), leadscore
   minstens drempels.score_min_voor_werklijst, beste leadscore eerst, bij gelijke score de volgorde van de
   werklijst zelf (VA-32).
+- Doorschuiven (2026-12-22): een pand staat door het register maar in één werklijst. Wie daar aan het eind van de
+  maand nog niet was onderzocht, zou dus nooit meer aan de beurt komen. Is de nieuwste werklijst op, dan volgen
+  daarom de oudere, de jongste eerst, tot en met score.formule_vanaf (een lijst van een andere puntentelling telt niet
+  mee): alleen panden zonder bewaard Kadaster-antwoord en zonder stand (bewaard of verborgen, ook verlopen).
 - Een lead gaat alleen uit de top als hij bewaard of verborgen is (de gedeelde stand in bewaard.py). Een betere
   lead die later binnenkomt, duwt er geen uit.
 - Komt er een plaats vrij, dan schuift de volgende onbehandelde lead op, tenzij er vandaag (Amsterdamse dag, de
@@ -69,6 +73,7 @@ VAR_VOLUME = "RAILWAY_VOLUME_MOUNT_PATH"
 BESTAND = "top20.json"
 VERSIE = 1
 PAND_ID = re.compile(r"[0-9]{16}")
+MAAND = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 WERKLIJST_NAAM = re.compile(r"werklijst_(?P<gebied>[a-z0-9]+)_(?P<maand>\d{4}-\d{2})\.csv")
 LANDELIJK = "nederland"   # nederland.SLUG; niet geïmporteerd, zodat de server de pijplijn niet laadt
 # Wat een lead bij binnenkomst meeneemt, zodat hij te tonen blijft na een nieuwe maandrun (criterium 5).
@@ -116,7 +121,10 @@ def instellingen(cfg) -> dict:
         "drempel": _heel(d, "score_min_voor_werklijst", "drempels.score_min_voor_werklijst"),
         "aanleveren": _heel(d, "score_min_aanleveren", "drempels.score_min_aanleveren"),
         "formule": str((cfg.get("score") or {}).get("formule") or ""),
+        "formule_vanaf": str((cfg.get("score") or {}).get("formule_vanaf") or ""),   # leeg: alleen de nieuwste werklijst
     }
+    if uit["formule_vanaf"] and not MAAND.fullmatch(uit["formule_vanaf"]):
+        raise Fout(f"config.yaml: score.formule_vanaf is {uit['formule_vanaf']!r}, geen JJJJ-MM")
     gebied = cfg.get("doelgebied") or {}
     if gebied.get("nederland"):
         uit["gebied"] = LANDELIJK
@@ -140,13 +148,11 @@ def lees_config(pad: Path) -> dict:
 
 
 # ------------------------------------------------------------------------------ werklijst
-def nieuwste_werklijst(output: Path, gebied: str) -> Path | None:
-    kandidaten = []
-    for p in output.glob(f"werklijst_{gebied}_*.csv"):
-        m = WERKLIJST_NAAM.fullmatch(p.name)
-        if m and m.group("gebied") == gebied:
-            kandidaten.append((m.group("maand"), p))
-    return max(kandidaten)[1] if kandidaten else None
+def werklijsten(output: Path, gebied: str, vanaf: str = "") -> list[tuple[str, Path]]:
+    """(maand, pad) van de werklijsten van een gebied, de nieuwste eerst; de oudere alleen vanaf 'vanaf' (leeg: geen)."""
+    alle = sorted(((m.group("maand"), p) for p in output.glob(f"werklijst_{gebied}_*.csv")
+                   if (m := WERKLIJST_NAAM.fullmatch(p.name)) and m.group("gebied") == gebied), reverse=True)
+    return alle[:1] + [(maand, p) for maand, p in alle[1:] if vanaf and maand >= vanaf]
 
 
 def lees_werklijst(pad: Path) -> list[dict]:
@@ -244,16 +250,24 @@ class Top:
             os.fsync(f.fileno())
         os.replace(tijdelijk, self.pad)
 
-    def _werklijst(self, gebied: str) -> tuple[list[dict], str]:
-        """De nieuwste werklijst en zijn maand; gelezen bij een nieuw of gewijzigd bestand, anders uit het geheugen."""
-        pad = nieuwste_werklijst(self.output, gebied)
-        if pad is None:
-            return [], ""
-        sleutel = (str(pad), pad.stat().st_mtime_ns)
+    def _werklijst(self, gebied: str, vanaf: str) -> tuple[list[dict], list[dict], str]:
+        """
+        De nieuwste werklijst, wat er uit oudere kan doorschuiven (de jongste eerst) en de nieuwste maand; gelezen bij
+        een nieuw of gewijzigd bestand, anders uit het geheugen.
+        """
+        paden = werklijsten(self.output, gebied, vanaf)
+        if not paden:
+            return [], [], ""
+        sleutel = tuple((str(p), p.stat().st_mtime_ns) for _, p in paden)
         if self._cache.get("sleutel") != sleutel:
-            self._cache = {"sleutel": sleutel, "leads": lees_werklijst(pad),
-                           "maand": WERKLIJST_NAAM.fullmatch(pad.name).group("maand")}
-        return self._cache["leads"], self._cache["maand"]
+            nieuwste, *ouder = (lees_werklijst(p) for _, p in paden)
+            gezien = {l["id"] for l in nieuwste}
+            over = []
+            for lijst in ouder:   # per lijst de beste eerst; een pand telt één keer, met zijn nieuwste gegevens
+                over += sorted((l for l in lijst if l["id"] not in gezien), key=lambda l: -l["leadscore"])
+                gezien |= {l["id"] for l in lijst}
+            self._cache = {"sleutel": sleutel, "leads": nieuwste, "ouder": over, "maand": paden[0][0]}
+        return self._cache["leads"], self._cache["ouder"], self._cache["maand"]
 
     def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str], bool]:
         """
@@ -283,7 +297,7 @@ class Top:
         nu = self.klok()
         dag = amsterdamse_dag(nu)
         with self._slot:
-            leads, maand = self._werklijst(ins["gebied"])
+            leads, ouder, maand = self._werklijst(ins["gebied"], ins["formule_vanaf"])
             regels, verrijkt, leesbaar = self._eigendom(nu, ins["score"])
 
             def huidig(lead: dict, pid: str) -> dict:   # de CSV-waarden plus een bewaard Kadaster-antwoord (VA-111)
@@ -323,6 +337,10 @@ class Top:
             in_top = {r["id"] for r in top}
             kandidaten = sorted((l for l in leads if l["leadscore"] >= ins["drempel"] and not afgevallen(l["id"], l)),
                                 key=lambda l: (-l["leadscore"], positie[l["id"]])) if leesbaar else []
+            if leesbaar:   # daarna wie in een eerdere maand niet aan de beurt kwam
+                kandidaten += [l for l in ouder if l["leadscore"] >= ins["drempel"] and l["id"] not in verrijkt
+                               and l["id"] not in stand_bewaard]
+                rauw.update((l["id"], l) for l in ouder)
             for l in kandidaten:
                 if len(top) >= ins["grootte"] or data["binnen_vandaag"] >= ins["per_dag"]:
                     break

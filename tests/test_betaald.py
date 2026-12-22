@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import json
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -223,20 +224,26 @@ class Toegang(Opzet):
 class EchteOutput(unittest.TestCase):
     """De panden komen uit de gecommitte output/*.csv; lezen schrijft er niets."""
 
-    def test_pand_uit_de_gecommitte_csv(self):
+    def test_lezen_verandert_niets(self):
         bestanden = sorted((BASIS / "output").glob("*.csv"))
         if not bestanden:
             self.skipTest("geen output/*.csv in deze map")
         voor = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in bestanden}
-        panden = betaald.lees_panden(BASIS / "output")
-        pand = panden["0503100000020062"]  # een Delfts pand met veel adressen uit de mastervoorraad
-        self.assertEqual(pand["hoofdadres"], "Achterom 59A, 2611PM Delft")
-        self.assertEqual(len(pand["gekoppelde_adressen"]), 11)
-        # Uit git alleen de Delftse rij; na een landelijke run op deze machine wint de rij uit
-        # mastervoorraad_nederland.csv (niet in git), met de nieuwere datum.
-        self.assertIn(pand["datapeildatum"], ("2026-08-04", "2026-11-01"))
+        self.assertIn("0503100000020062", betaald.lees_panden(BASIS / "output"))
         na = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((BASIS / "output").glob("*.csv"))}
         self.assertEqual(voor, na)
+
+    def test_pand_uit_de_gecommitte_delftse_csv(self):
+        # Alleen het Delftse bestand, dat niet verandert: na een landelijke run wint de nieuwere landelijke rij.
+        bron = BASIS / "output" / "mastervoorraad_delft.csv"
+        if not bron.is_file():
+            self.skipTest(f"{bron.name} ontbreekt")
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(bron, tmp)
+            pand = betaald.lees_panden(Path(tmp))["0503100000020062"]  # een Delfts pand met veel adressen
+        self.assertEqual(pand["hoofdadres"], "Achterom 59A, 2611PM Delft")
+        self.assertEqual(len(pand["gekoppelde_adressen"]), 11)
+        self.assertEqual(pand["datapeildatum"], "2026-08-04")
 
     def test_de_nieuwste_rij_wint(self):
         # Wat de echte CSV's tot VA-108 lieten zien (Hippolytusbuurt in Delft en in de landelijke lijst), nu verzonnen.

@@ -223,3 +223,17 @@ struck through with the reason, never deleted.
 - **A national run must not share the laptop with a full test run if you want its 15 minutes; it took 22.** And a test that
   reads a pand from the committed `output/` breaks when the list changes: take one from `mastervoorraad_delft.csv` that is
   not in the national list. *(2026-12-22, Claude)*
+- **A nightly job that builds a new month and then runs the tests must have tests that survive that month.** Six tests
+  were pinned to November (a file name, a date, a copy of the project that already held December), so the first night
+  that got through would still have published nothing. Check it by building the next month in a separate clone without
+  `data/` and running the whole suite there. *(2026-12-22, Claude)*
+- **On a runner that starts empty, check what the end of the chain needs before the 7,8 GB download.** The nights of
+  10 to 22 December each spent 1,5 to 3 hours and then (most likely; the log needs a login) stopped on a missing
+  `EP_ONLINE_API_KEY`. "Resume tomorrow" does not exist there either: retry within the same night.
+  *(2026-12-22, Claude)*
+- **The register keeps every pand in one werklijst only, so a kandidaat that was not looked up in his month would never
+  return.** The GitHub run cannot know who was looked up (the answers are on the Railway volume), so the server's top
+  takes the older lists after the newest one, back to `score.formule_vanaf`. *(2026-12-22, Claude)*
+- **The date in PDOK's feed is not the date inside the GeoPackage (December 2026: feed 12-08, `last_change` 12-01).** The
+  repo only remembered the inside date, so a runner with an empty disk would have fetched the same 7,8 GB every night of
+  the month. `output/nachtstatus.json` now keeps the feed's date and length (`--gezien`). *(2026-12-22, Claude)*

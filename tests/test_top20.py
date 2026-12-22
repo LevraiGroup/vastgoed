@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +30,7 @@ drempels:
   score_min_aanleveren: {aanleveren}
 score:
   formule: {formule}
+  formule_vanaf: "{vanaf}"
 werklijst:
   verberg_dagen: 30
   top_grootte: {grootte}
@@ -79,9 +81,9 @@ class Basis(unittest.TestCase):
         self.klok = Klok(utc(2026, 12, 10, 9, 0))   # 10:00 in Amsterdam
         self.bw = bewaard.Opslag(self.volume / "bewaard.json")
 
-    def schrijf_config(self, formule="proef-1"):
+    def schrijf_config(self, formule="proef-1", vanaf=""):
         self.config.write_text(CONFIG.format(grootte=self.grootte, per_dag=self.per_dag, aanleveren=self.aanleveren,
-                                             formule=formule), encoding="utf-8")
+                                             formule=formule, vanaf=vanaf), encoding="utf-8")
 
     def top(self) -> top20.Top:
         """Een nieuwe Top op hetzelfde volume, zoals na een redeploy."""
@@ -272,7 +274,69 @@ class AnderePuntentelling(Basis):
         self.assertEqual(self.top().stand()["ids"], ids)
 
 
+class Doorschuiven(Basis):
+    """2026-12-22: wie in zijn maand niet is onderzocht, komt daarna alsnog aan de beurt; elk pand staat maar in één lijst."""
+    grootte, per_dag = 4, 20
+
+    def setUp(self):
+        super().setUp()
+        self.okt = schrijf_werklijst(self.output, "2026-10", [99], start=300)          # een oudere puntentelling
+        self.nov = schrijf_werklijst(self.output, "2026-11", [50, 90, 80, 39], start=100)
+        self.dec = schrijf_werklijst(self.output, "2026-12", [60, 55], start=200)
+        self.schrijf_config(vanaf="2026-11")
+
+    def test_eerst_de_nieuwste_lijst_dan_de_vorige_en_nooit_van_voor_de_telling(self):
+        s = self.top().stand()
+        self.assertEqual(set(s["ids"]), {*self.dec, self.nov[1], self.nov[2]})   # 50 past niet meer, 39 haalt de drempel niet
+        self.assertEqual(s["ids"], [self.nov[1], self.nov[2], *self.dec])        # in beeld: de hoogste score eerst
+        self.assertEqual({r["id"]: r["in_werklijst"] for r in s["top"]},
+                         {self.nov[1]: False, self.nov[2]: False, self.dec[0]: True, self.dec[1]: True})
+        self.assertEqual(s["top"][0]["hoofdadres"], "Straat 101, 1000AA Amsterdam")
+        self.assertEqual(s["maand"], "2026-12")
+        self.zet(self.dec[0], "bewaard")
+        self.assertIn(self.nov[0], self.top().stand()["ids"])
+        for i in (*self.dec, *self.nov):
+            self.zet(i, "bewaard")
+        self.assertEqual(self.top().stand()["ids"], [])
+
+    def test_wie_al_onderzocht_of_behandeld_was_schuift_niet_door(self):
+        self.zet(self.nov[2], "verborgen", sinds="2026-10-01T09:00:00.000Z")   # verlopen, maar wel bekeken
+        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, {self.nov[1]}, True)):
+            self.assertEqual(self.top().stand()["ids"], [*self.dec, self.nov[0]])
+
+    def test_antwoorden_onleesbaar_dan_schuift_er_niemand_door(self):
+        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, set(), False)):
+            self.assertEqual(self.top().stand()["ids"], [])
+
+    def test_een_pand_in_twee_lijsten_telt_een_keer_met_de_nieuwste_gegevens(self):
+        schrijf_werklijst(self.output, "2026-12", [45], start=101)   # ook in november, daar met 90
+        s = self.top().stand()
+        self.assertEqual([(r["id"], r["leadscore"]) for r in s["top"]], [(self.nov[2], 80), (self.nov[0], 50), (pid(101), 45)])
+
+    def test_zonder_formule_vanaf_alleen_de_nieuwste(self):
+        self.schrijf_config()
+        self.assertEqual(self.top().stand()["ids"], self.dec)
+
+    def test_een_nieuwe_lijst_wordt_gezien_zonder_herstart(self):
+        t = self.top()
+        t.stand()
+        jan = schrijf_werklijst(self.output, "2027-01", [70], start=400)
+        self.zet(self.dec[0], "bewaard")
+        s = t.stand()
+        self.assertEqual((s["maand"], jan[0] in s["ids"]), ("2027-01", True))
+
+
 class Instellingen(unittest.TestCase):
+    def test_formule_vanaf_is_een_maand_met_een_werklijst(self):
+        vanaf = top20.lees_config(BASIS / "config.yaml")["formule_vanaf"]
+        self.assertTrue((BASIS / "output" / f"werklijst_nederland_{vanaf}.csv").is_file(), vanaf)
+        cfg = {"doelgebied": {"nederland": True}, "drempels": {"score_min_voor_werklijst": 40, "score_min_aanleveren": 70},
+               "werklijst": {"verberg_dagen": 30, "top_grootte": 20, "top_per_dag": 20}}
+        self.assertEqual(top20.instellingen(cfg)["formule_vanaf"], "")
+        for fout in ("2026", "2026-13", "november"):
+            with self.subTest(fout), self.assertRaisesRegex(top20.Fout, "formule_vanaf"):
+                top20.instellingen({**cfg, "score": {"formule_vanaf": fout}})
+
     def test_het_echte_config_yaml(self):
         ins = top20.lees_config(BASIS / "config.yaml")
         self.assertEqual((ins["grootte"], ins["per_dag"], ins["drempel"], ins["aanleveren"]), (20, 20, 55, 70))

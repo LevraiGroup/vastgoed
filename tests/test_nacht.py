@@ -214,6 +214,8 @@ class Nacht(unittest.TestCase):
         self.assertEqual(self.gedraaid(), [nacht.STAP_GPKG, nacht.STAP_MAAND, nacht.STAP_CONTROLE])
         for r in map(json.loads, self.spoor.read_text(encoding="utf-8").splitlines()):
             self.assertEqual((r["data"], r["token"]), (str(self.data.resolve()), None))
+            self.assertEqual(r["args"].get("--labelsleutel"),   # vóór de grote download: is de sleutel er?
+                             str(self.data.resolve()) if r["stap"] == nacht.STAP_GPKG else None)
         st = self.status()
         self.assertEqual(st["nacht"], vandaag)
         self.assertEqual(st["geopackage"]["uitkomst"], "geen_nieuwere")
@@ -226,6 +228,14 @@ class Nacht(unittest.TestCase):
         self.assertIn("LET OP: 9 van 10.", [w["tekst"] for w in st["waarschuwingen"]])
         self.assertRegex(self.log(), r"OK gepubliceerd [0-9a-f]{7}")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout), self.origin_head())
+
+    def test_de_volgende_nacht_weet_welke_feed_al_verwerkt_is(self):
+        self.gedrag[nacht.STAP_GPKG]["resultaat"].update(feed_datum="2026-12-08", feed_lengte=7834460160)
+        self.assertEqual(self.draai(), 0, self.uitvoer)
+        self.assertEqual(self.draai(), 0, self.uitvoer)
+        eerste, tweede = (r["args"].get("--gezien") for r in map(json.loads, self.spoor.read_text(encoding="utf-8").splitlines())
+                          if r["stap"] == nacht.STAP_GPKG)
+        self.assertEqual((eerste, tweede), (None, "2026-12-08/7834460160"))   # het oude statusbestand kent geen lengte
 
     def test_nacht_zonder_maandrun_houdt_de_vorige_dekking(self):
         self.assertEqual(self.draai(), 0, self.uitvoer)

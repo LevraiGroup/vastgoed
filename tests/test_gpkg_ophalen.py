@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -26,6 +27,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
+import ep_online  # noqa: E402
 import gpkg_ophalen as go  # noqa: E402
 import ingest_gpkg  # noqa: E402
 
@@ -53,6 +55,7 @@ class Server:
         self.feed = b""
         self.gpkg = b""
         self.modus = "normaal"   # 'kort': breekt halverwege af; 'lengte': verkeerde Content-Length
+        self.kort_keer = None    # zo vaak 'kort', daarna normaal; None: altijd
         self.verzoeken: list[tuple[str, str | None]] = []
         server = self
 
@@ -79,7 +82,10 @@ class Server:
                 if begin:
                     self.send_header("Content-Range", f"bytes {begin}-{len(data) - 1}/{len(data)}")
                 self.end_headers()
-                self.wfile.write(deel[: len(deel) // 2] if server.modus == "kort" else deel)
+                kort = server.modus == "kort" and server.kort_keer != 0
+                if kort and server.kort_keer:
+                    server.kort_keer -= 1
+                self.wfile.write(deel[: len(deel) // 2] if kort else deel)
 
             def stuur(self, status, body):
                 self.send_response(status)
@@ -133,11 +139,12 @@ class EchteFeed(unittest.TestCase):
     def test_instellingen_uit_config(self):
         ins = go.instellingen(go.load_config())
         self.assertEqual(ins["atom_url"], "https://service.pdok.nl/kadaster/bag/atom/bag.xml")
-        self.assertEqual(ins["min_vrij_gb"], 25)
+        self.assertEqual((ins["min_vrij_gb"], ins["pogingen"], ins["wacht_sec"]), (25, 6, 60))
         self.assertEqual(ins["bron_map"], go.BASE / "data" / "bron")
         with self.assertRaises(go.GpkgFout) as fout:  # geen stille standaardwaarde (VA-37-les)
             go.instellingen({"geopackage": {"atom_url": "x", "bron_map": "b", "resultaat": "r"}})
-        self.assertEqual(str(fout.exception), "config.yaml mist geopackage.min_vrij_gb.")
+        self.assertEqual(str(fout.exception), "config.yaml mist geopackage.min_vrij_gb, geopackage.pogingen, "
+                                              "geopackage.wacht_sec.")
 
 
 class Download(unittest.TestCase):
@@ -202,10 +209,31 @@ class Download(unittest.TestCase):
         self.assertEqual((code, r["uitkomst"]), (0, "gedownload"), r.get("melding"))
         self.assertEqual(self.inhoud(), ["bag-light_2026-12-01.gpkg"])
 
+    def test_feed_later_gedateerd_dan_het_bestand_downloadt_maar_een_keer(self):
+        # December 2026: de feed zegt 8 december, het bestand zelf 1 december.
+        self.oud.unlink()   # GitHub Actions: elke nacht een lege schijf
+        self.server.zet_feed("2026-12-08T00:00:00Z")
+        r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-11-01",
+                                gezien="2026-11-01/123")
+        self.assertEqual((code, r["uitkomst"], r["gpkg_datum"], r["feed_datum"]), (0, "gedownload", "2026-12-01", "2026-12-08"))
+        (self.bron / "bag-light_2026-12-01.gpkg").unlink()
+        gezien = f"{r['feed_datum']}/{r['feed_lengte']}"
+        r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-12-01", gezien=gezien)
+        self.assertEqual((code, r["uitkomst"]), (0, "geen_nieuwere"))
+        self.assertIn("al verwerkt", r["melding"])
+        self.assertEqual(len(self.server.gpkg_verzoeken()), 1)
+        # Dezelfde datum in de feed, maar nu staat het echte nieuwe bestand er: dat telt als nieuw.
+        self.server.gpkg = maak_gpkg(self.map / "later.sqlite", "2026-12-31T23:00:05Z") + b"\0" * 4096
+        self.server.zet_feed("2026-12-08T00:00:00Z")
+        r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-12-01", gezien=gezien)
+        self.assertEqual((code, r["uitkomst"], r["gpkg_datum"]), (0, "gedownload", "2027-01-01"))
+
     def test_gebouwd_moet_een_datum_zijn(self):
         self.server.zet_feed("2026-12-01T00:00:00Z")
         with self.assertRaises(go.GpkgFout):
             go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="november")
+        with self.assertRaises(go.GpkgFout):
+            go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gezien="2026-12-01")
 
     def test_afgebroken_en_de_volgende_nacht_verder(self):
         self.server.zet_feed("2026-12-01T00:00:00Z")
@@ -224,6 +252,51 @@ class Download(unittest.TestCase):
         self.assertEqual(self.server.gpkg_verzoeken()[-1][1], f"bytes={len(self.server.gpkg) // 2}-")
         self.assertEqual((self.bron / "bag-light_2026-12-01.gpkg").read_bytes(), self.server.gpkg)
         self.assertEqual(self.inhoud(), ["bag-light_2026-11-01.gpkg", "bag-light_2026-12-01.gpkg"])
+
+    def herhaal(self, pogingen, vooraf=None):
+        with redirect_stdout(io.StringIO()) as uit:
+            r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, pogingen=pogingen, vooraf=vooraf)
+        return r, code, uit.getvalue()
+
+    def test_afgebroken_en_dezelfde_nacht_verder(self):
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        self.server.modus, self.server.kort_keer = "kort", 2
+        r, code, uit = self.herhaal(4)
+        n = len(self.server.gpkg)
+        self.assertEqual((code, r["uitkomst"], r["pogingen"]), (0, "gedownload", 3), r["melding"])
+        self.assertEqual([b for _, b in self.server.gpkg_verzoeken()], [None, f"bytes={n // 2}-", f"bytes={n // 2 + (n - n // 2) // 2}-"])
+        self.assertEqual((self.bron / "bag-light_2026-12-01.gpkg").read_bytes(), self.server.gpkg)
+        self.assertEqual(r["bytes_overgedragen"], n + len(self.server.feed))   # niets dubbel geteld of gehaald
+        self.assertIn("Poging 1 van 4", uit)
+
+    def test_alle_pogingen_afgebroken(self):
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        self.server.modus = "kort"
+        r, code, _ = self.herhaal(3)
+        self.assertEqual((code, r["uitkomst"], r["pogingen"]), (1, "onvolledig", 3))
+        self.assertEqual(len(self.server.gpkg_verzoeken()), 3)
+        self.assertEqual(self.inhoud(), ["bag-light.gpkg.2026-12-01.deel", "bag-light_2026-11-01.gpkg"])
+
+    def test_sleutelcontrole_alleen_vlak_voor_een_download(self):
+        def weiger():
+            raise ep_online.SleutelFout("De sleutel ontbreekt.")
+        self.server.zet_feed("2026-11-01T00:00:00Z")
+        r, code, _ = self.herhaal(3, weiger)
+        self.assertEqual((code, r["uitkomst"]), (0, "geen_nieuwere"))
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        r, code, _ = self.herhaal(3, weiger)
+        self.assertEqual((code, r["uitkomst"]), (1, "geen_labelsleutel"))
+        self.assertIn("De sleutel ontbreekt. De GeoPackage is niet gedownload.", r["melding"])
+        self.assertEqual((self.server.gpkg_verzoeken(), self.inhoud()), ([], ["bag-light_2026-11-01.gpkg"]))
+
+    def test_main_zonder_labelsleutel_stopt_voor_de_download(self):
+        self.server.zet_feed("2026-12-01T00:00:00Z")
+        zonder = {k: v for k, v in os.environ.items() if k != ep_online.SLEUTEL_VAR}
+        with mock.patch.dict(os.environ, zonder, clear=True):
+            code, _, fout = self.main("--feed", self.server.url + "/bag.xml", "--labelsleutel", str(self.map / "data"))
+        self.assertEqual(code, 1)
+        self.assertRegex(fout, "(?m)^FOUT: .*EP_ONLINE_API_KEY ontbreekt")   # nacht.py zet deze regel in zijn logboek
+        self.assertEqual(self.server.gpkg_verzoeken(), [])
 
     def test_content_length_past_niet_bij_de_feed(self):
         self.server.zet_feed("2026-12-01T00:00:00Z")

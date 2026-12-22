@@ -152,8 +152,10 @@ de laptop af. Railway serveert alleen het dashboard; de push van de nacht deploy
   hangt 30 dagen als artifact *nacht-log* aan de run. Er is dan niets gepubliceerd, dus het dashboard
   toont nog de nachtstatus van de laatste geslaagde nacht.
 - **Geheimen:** alleen `EP_ONLINE_API_KEY`, als *repository secret* (Settings → Secrets and variables →
-  Actions), voor het energielabel in de maandrun. Zonder die sleutel faalt de maandrun bij
-  `ep_online.py ophalen`; de nachten zonder nieuwe GeoPackage slagen wel. Pushen gaat met het ingebouwde
+  Actions), voor het energielabel in de maandrun. Is er een nieuwe GeoPackage, dan kijkt de nacht vóór de
+  download of die sleutel er is en of EP-online hem accepteert (`gpkg_ophalen.py --labelsleutel`); zo niet, dan
+  stopt hij binnen een paar minuten met `FOUT stap gpkg_ophalen.py ... EP_ONLINE_API_KEY ontbreekt`. De nachten
+  zonder nieuwe GeoPackage slagen ook zonder sleutel. Pushen gaat met het ingebouwde
   `GITHUB_TOKEN` van de run (`permissions: contents: write`), dat de workflow in `VASTGOED_GITHUB_TOKEN`
   zet; er is geen eigen token nodig.
 - **Schijf:** de runner begint elke nacht leeg. `nacht.py` leest uit de gecommitte
@@ -161,7 +163,8 @@ de laptop af. Railway serveert alleen het dashboard; de push van de nacht deploy
   en geeft die als `--gebouwd` aan `gpkg_ophalen.py`; zo komt er alleen iets binnen als PDOK een nieuwere
   heeft. Na de run verdwijnt alles (GeoPackage, snapshot, labels); alleen de kleine basis van de
   werklijstcontrole (`data/controle`) gaat via de cache van GitHub mee naar de volgende nacht. Een
-  mislukte maandrun begint de volgende nacht dus opnieuw met downloaden.
+  mislukte maandrun begint de volgende nacht dus opnieuw met downloaden. Breekt de download zelf af, dan gaat hij
+  dezelfde nacht verder waar hij was, hoogstens `geopackage.pogingen` keer (`config.yaml`).
 
 **Met de hand draaien:**
 
@@ -221,15 +224,19 @@ tijd) vooraan:
 - `LET OP` — de nacht is wel gepubliceerd, maar er is iets om naar te kijken (een dekkingstekort, een
   overgeslagen stap, een push die één keer opnieuw moest).
 
+**Dezelfde GeoPackage nooit twee keer.** De datum in de feed kan later zijn dan die in het bestand zelf (december
+2026: 8 en 1 december). Het statusbestand onthoudt daarom datum en lengte uit de feed van de laatste gepubliceerde
+nacht (`feed_datum`, `feed_lengte`), en `nacht.py` geeft die als `--gezien` mee. Zijn beide gelijk, dan is het
+hetzelfde bestand en wordt er niets opgehaald.
+
 **Een vastgelopen `.deel` (LET OP `gpkg_ophalen.py`).** Een GeoPackage die volledig binnenkwam, maar
 waarvan de eigen `last_change` niet nieuwer is dan het nieuwste bestand op schijf, blijft als
 `bag-light.gpkg.<datum>.deel` in `bron/` staan en wordt niet opnieuw gedownload. Dan slaat de nachtrun de
 maandrun over, controleert de werklijst wel en publiceert die; het statusbestand en het logboek noemen
 het `.deel`. Wat te doen: kijk in `bron/controle_geopackage.json` wat de feed meldt (`feed_datum`) en wat
 het bestand zelf zegt. Meestal heeft PDOK de feed bijgewerkt vóór het bestand; zodra de feed een nieuwe
-datum noemt, komt er een nieuw `.deel` onder een andere naam en lost het zich op. Wil je het eerder
-opnieuw proberen, hernoem het `.deel` dan met de hand (bijvoorbeeld naar `.deel.afgekeurd`). De nachtrun
-verwijdert het nooit; opruimen is Ayman's keuze (Q14).
+datum of een andere lengte noemt, komt er een nieuwe download en lost het zich op. De LET OP staat er één nacht;
+daarna is hetzelfde bestand "al verwerkt". De nachtrun verwijdert het `.deel` nooit; opruimen is Ayman's keuze (Q14).
 
 Wat een nachtelijke commit aan de repository toevoegt: het statusbestand en, als er iets veranderde,
 het wijzigingenbestand van de maand; samen enkele KB. In een maand met een nieuwe GeoPackage komen de
@@ -352,6 +359,9 @@ alleen leads vanaf `drempels.score_min_aanleveren` (70). Zonder eigendomsduur ha
 - Vanaf 70 punten verschijnt de kandidaat als lead op de pagina. Eronder valt hij af, komt hij niet terug en is zijn
   plaats voor de volgende, met hoogstens `werklijst.top_per_dag` nieuwe per dag. Het zoeken gaat dus elke dag door
   tot er 20 leads staan; dat kost hoogstens 20 × €0,45 = €9,00 per dag.
+- Een pand staat maar in één werklijst (het register). Is de nieuwste werklijst op, dan volgen daarom de kandidaten
+  van eerdere maanden die nog niet zijn onderzocht, terug tot `score.formule_vanaf`. Zo'n lead krijgt een eenvoudige
+  kaart ("Staat niet meer op de werklijst van deze maand"), zonder *Open pand*.
 - Is de week vol, geeft het Kadaster een fout, of staat de sleutel niet op de server, dan zegt de pagina dat.
 - Een andere puntentelling (`score.formule`) begint de top opnieuw. Wat bewaard of verborgen is, blijft dat.
 

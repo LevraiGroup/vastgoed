@@ -179,8 +179,11 @@ class Werklijstbestand(MetMap):
         self.assertNotIn("november", woorden(t))
 
     def test_de_echte_map(self):
-        # De gecommitte werklijsten in output/: november 2026 voor Nederland, augustus 2026 voor Delft.
-        self.assertEqual(bd.werklijst_maand("nederland"), "2026-11")
+        # De gecommitte werklijsten in output/. Nederland niet op een maand gepind: de nachtrun zet er een nieuwe bij en
+        # draait daarna deze tests (2026-12-22).
+        maanden = [p.stem[-7:] for p in (Path(bd.__file__).parent / "output").glob("werklijst_nederland_*.csv")]
+        self.assertEqual(bd.werklijst_maand("nederland"), max(maanden))
+        self.assertGreaterEqual(max(maanden), "2026-11")
         self.assertEqual(bd.werklijst_maand("delft"), "2026-08")
 
 
