@@ -182,7 +182,7 @@ class Gebouwd(unittest.TestCase):
         for deel in (cijfers, kaart, kantoor):
             self.assertNotIn("BW.", deel)
         self.assertIn('"werklijst.meta"', json.dumps(p["koppen"]))  # de eigen telling van de werklijst
-        self.assertTrue(p["koppen"]["werklijst.meta"].startswith("2 panden"))
+        self.assertTrue(p["koppen"]["werklijst.meta"].startswith("2 kandidaten"))
 
     def test_stad_krijgt_de_knoppen_ook(self):
         html = bd.render({"gebied": "Delft", "peildatum": "Peildatum onbekend", "peildatum_tip": "",

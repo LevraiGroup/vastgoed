@@ -21,14 +21,21 @@ import build_dashboard as bd  # noqa: E402
 NL_PANDEN = bd.DATA / "panden_nederland.json"
 
 
+LOCATIES = {"hoogste": [{"woonplaats": "Amsterdam", "gemeentecode": "0363"},
+                        {"woonplaats": "Utrecht", "gemeentecode": "0344"},
+                        {"woonplaats": "'s-Gravenhage", "gemeentecode": "0518"}],
+            "secundair": [{"woonplaats": "Arnhem", "gemeentecode": "0202"}]}
+
+
 def cfg(nederland=True):
     return {"doelgebied": {"steden": ["Delft"], "provincies": [], "nederland": nederland},
             "drempels": {"score_min_voor_werklijst": 8, "werklijst_min": 200, "werklijst_max": 500,
-                         "aantal_grote_gemeenten": 25, "werklijst_aandeel_overig": 0.10},
+                         "score_min_aanleveren": 20},
+            "locaties": LOCATIES,
             "score": {"schaal_max": 26}, "bronnen": {}}
 
 
-def pand(i, gemeente, woonplaats=None, groot=True, score=10):
+def pand(i, gemeente, woonplaats=None, hoogste=True, score=10):
     return {"bag_pand_id": f"0363100000{i:06d}", "hoofdadres": f"Straat {i}, 1011AA {woonplaats or gemeente}",
             "gekoppelde_adressen": [], "aantal_adressen": 1, "woonplaats": woonplaats or gemeente,
             "postcode": "1011AA", "huisnummer": i, "huisletter": "", "bouwjaar": 1900 + i,
@@ -42,14 +49,14 @@ def pand(i, gemeente, woonplaats=None, groot=True, score=10):
             "selectiereden": "", "lead_id": f"LEV-NL-0363100000{i:06d}",
             "bron": "PDOK BAG GeoPackage (bag_nl_2026-11-01.sqlite)", "datapeildatum": "2026-11-01",
             "visuele_controle": False, "beoordeling": "", "eerder_geselecteerd": False, "laatst_beoordeeld": "",
-            "gemeente": gemeente, "grote_gemeente": "ja" if groot else "nee"}
+            "gemeente": gemeente, "locatieprioriteit": "hoogste" if hoogste else "secundair"}
 
 
 TOTALEN = {"vbo": 9998456, "panden": 6568913, "uitgesloten": 475372, "a_e": 441997,
            "categorieen": {"A": 45359, "B": 54325, "C": 175135, "D": 151174, "E": 135662},
-           "geschikt": 263319, "geschikt_25": 139846, "geschikt_overig": 123473, "werklijst": 4,
-           "werklijst_25": 3, "werklijst_overig": 1, "drempel": 8, "maand": "2026-11",
-           "aantal_grote_gemeenten": 25}
+           "geschikt": 263319, "geschikt_hoogste": 139846, "geschikt_secundair": 123473, "werklijst": 4,
+           "werklijst_hoogste": 3, "werklijst_secundair": 1, "drempel": 8, "aanleveren": 20, "maand": "2026-11",
+           "steden_hoogste": 3, "steden_secundair": 1}
 
 
 class Woorden(unittest.TestCase):
@@ -82,14 +89,14 @@ class Filter(unittest.TestCase):
     def setUp(self):
         self.lijst = [pand(1, "Utrecht (gemeente)", "Utrecht"), pand(2, "Amsterdam"), pand(3, "Amsterdam"),
                       pand(4, "'s-Gravenhage (gemeente)", "'s-Gravenhage"),
-                      pand(5, "Baarn", groot=False), pand(6, "Alkmaar", groot=False), pand(7, "Alkmaar", groot=False)]
-        self.f = bd.gemeente_filter(self.lijst, 25)
+                      pand(5, "Baarn", hoogste=False), pand(6, "Alkmaar", hoogste=False), pand(7, "Alkmaar", hoogste=False)]
+        self.f = bd.gemeente_filter(self.lijst)
 
     def test_twee_groepen_op_alfabet_met_tellingen(self):
         self.assertEqual(self.f["label"], "Gemeente")
         self.assertEqual(self.f["alle"], "Alle gemeenten (7)")
         self.assertEqual([g["label"] for g in self.f["groepen"]],
-                         ["De 25 grootste gemeenten", "Elders in Nederland"])
+                         ["Hoogste prioriteit", "Secundaire steden"])
         self.assertEqual([o["tekst"] for o in self.f["groepen"][0]["opties"]],
                          ["Amsterdam (2)", "'s-Gravenhage (1)", "Utrecht (1)"])
         self.assertEqual([o["tekst"] for o in self.f["groepen"][1]["opties"]], ["Alkmaar (2)", "Baarn (1)"])
@@ -98,26 +105,26 @@ class Filter(unittest.TestCase):
     def test_gebieden_en_teksten_voor_het_script(self):
         # VA-68: de uitkomstregel van VA-39 vervalt (de telling vervangt hem, Lumi bouwnotitie 1);
         # een onbekende gemeente in het adres valt weg (VA-68 crit. 9), dus geen eigen lege zin meer.
-        self.assertEqual(self.f["gebied"], [["groot", "De 25 grootste gemeenten"], ["elders", "Elders in Nederland"]])
+        self.assertEqual(self.f["gebied"], [["hoogste", "Hoogste prioriteit"], ["secundair", "Secundaire steden"]])
         self.assertEqual(self.f["tekst"]["alle"], "Alle 7 panden")
         self.assertEqual(self.f["tekst"]["telling"], "{n} van 7 panden")
         for weg in ("uitkomst", "leeg", "terug"):
             self.assertNotIn(weg, self.f)
 
     def test_namen_in_het_filter_zijn_uniek(self):
-        f = bd.gemeente_filter(self.lijst + [pand(8, "Bergen (L.)", groot=False),
-                                             pand(9, "Bergen (NH.)", groot=False)], 25)
+        f = bd.gemeente_filter(self.lijst + [pand(8, "Bergen (L.)", hoogste=False),
+                                             pand(9, "Bergen (NH.)", hoogste=False)])
         namen = [o["naam"] for g in f["groepen"] for o in g["opties"]]
         self.assertEqual(len(namen), len(set(namen)))
         self.assertIn("Bergen (L.)", namen)
         self.assertIn("Bergen (NH.)", namen)
 
     def test_een_lege_groep_valt_weg(self):
-        f = bd.gemeente_filter([pand(1, "Amsterdam")], 25)
-        self.assertEqual([g["label"] for g in f["groepen"]], ["De 25 grootste gemeenten"])
+        f = bd.gemeente_filter([pand(1, "Amsterdam")])
+        self.assertEqual([g["label"] for g in f["groepen"]], ["Hoogste prioriteit"])
 
     def test_html_is_ontsnapt_en_volledig(self):
-        html = bd.filter_html(bd.gemeente_filter([pand(1, 'A&B "x"')], 25))
+        html = bd.filter_html(bd.gemeente_filter([pand(1, 'A&B "x"')]))
         self.assertIn('value="A&amp;B &quot;x&quot;"', html)
         self.assertIn('<label for="gemeente">Gemeente</label>', html)
         self.assertIn('aria-live="polite"', html)
@@ -173,7 +180,7 @@ class PayloadLandelijk(unittest.TestCase):
 
     def test_cijfers_uit_de_totalen_niet_herteld(self):
         lijst = [pand(1, "Amsterdam"), pand(2, "Amsterdam"), pand(3, "Utrecht (gemeente)", "Utrecht"),
-                 pand(4, "Baarn", groot=False)]
+                 pand(4, "Baarn", hoogste=False)]
         self.schrijf(lijst)
         payload = bd.bouw_payload()
         self.assertEqual([k["v"] for k in payload["kpi"]], ["9.998.456", "6.568.913", "441.997", "263.319"])
@@ -187,7 +194,7 @@ class PayloadLandelijk(unittest.TestCase):
         self.assertEqual(payload["koppen"]["voorraad.titel"], "Voorraad en werklijst")
         self.assertEqual(payload["koppen"]["voorraad.zin"], "Hoeveel van de 441.997 panden in elke categorie "
                          "A–E vallen, en wat de 4 panden op de werklijst van deze maand kenmerkt.")
-        self.assertIn("In de 25 grootste gemeenten", payload["velden"])
+        self.assertIn("Locatieprioriteit", payload["velden"])
         self.assertEqual(payload["pagina"]["feiten.titel"], "Werklijst in cijfers")
         self.assertEqual(payload["pagina"]["feiten.cap"], "De werklijst van deze maand, verdeeld over het land")
         self.assertEqual([lead["id"] for lead in payload["leads"]], [p["bag_pand_id"] for p in lijst])  # volgorde van de run
@@ -211,7 +218,7 @@ class Sjabloon(unittest.TestCase):
     """Wat het script van de pagina doet, en wat het niet doet."""
 
     def test_script_maakt_geen_filterzinnen(self):
-        for weg in ("Alle gemeenten", "grootste gemeenten", "Elders in Nederland", "Toon alle gemeenten",
+        for weg in ("Alle gemeenten", "Hoogste prioriteit", "Secundaire steden", "Toon alle gemeenten",
                     "pand in ", "op de werklijst van deze maand", "Wis alle filters", "Categorie", "Leegstaand",
                     "In verbouwing", "Luchtfoto kon niet laden", "Locatie onbekend"):
             self.assertNotIn(weg, bd.TEMPLATE)
@@ -273,7 +280,8 @@ class EchtePagina(unittest.TestCase):
         namen = [o["value"] for o in p.opties if o["value"]]
         self.assertEqual(len(namen), len(set(namen)), "dubbele gemeentenaam in het filter")
         self.assertEqual(set(namen), {lead["g"] for lead in self.payload["leads"]})
-        self.assertEqual(p.groepen, ["De 25 grootste gemeenten", "Elders in Nederland"])
+        self.assertEqual(p.groepen, [g["label"] for g in self.payload["filter"]["groepen"]])
+        self.assertLessEqual(set(p.groepen), {"Hoogste prioriteit", "Secundaire steden"})
 
 
 if __name__ == "__main__":

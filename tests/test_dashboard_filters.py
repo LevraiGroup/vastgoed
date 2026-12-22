@@ -36,7 +36,7 @@ def past(lead, gemeente="", cat=(), sig=(), geb=(), bereik=None):
         return False
     if sig and not any(s["k"] == SIG[w] for w in sig for s in lead["sig"]):
         return False
-    if geb and not any(lead["gg"] == (1 if w == "groot" else 0) for w in geb):
+    if geb and not any(lead["gg"] == (1 if w == "hoogste" else 0) for w in geb):
         return False
     for veld, (van, tm) in (bereik or {}).items():
         v = lead.get(veld)
@@ -161,8 +161,8 @@ class Paneel(HTMLParser):
 
 class PaneelHTML(unittest.TestCase):
     def setUp(self):
-        self.lijst = [pand(1, "Amsterdam"), pand(2, "Baarn", groot=False)]
-        self.html = bd.filter_html(bd.gemeente_filter(self.lijst, 25), bd.KAARTFOTO_TEKST["bron"])
+        self.lijst = [pand(1, "Amsterdam"), pand(2, "Baarn", hoogste=False)]
+        self.html = bd.filter_html(bd.gemeente_filter(self.lijst), bd.KAARTFOTO_TEKST["bron"])
         self.p = Paneel(self.html)
 
     def test_alle_keuzes_ook_met_nul(self):
@@ -170,8 +170,8 @@ class PaneelHTML(unittest.TestCase):
         self.assertEqual(self.p.opties, [
             ("cat", "A", "Categorie A"), ("cat", "B", "Categorie B"), ("cat", "C", "Categorie C"),
             ("cat", "D", "Categorie D"), ("cat", "E", "Categorie E"),
-            ("sig", "leeg", "Leegstaand"), ("sig", "verbouwing", "In verbouwing"),
-            ("geb", "groot", "De 25 grootste gemeenten"), ("geb", "elders", "Elders in Nederland")])
+            ("sig", "leeg", "Buiten gebruik (BAG)"), ("sig", "verbouwing", "In verbouwing"),
+            ("geb", "hoogste", "Hoogste prioriteit"), ("geb", "secundair", "Secundaire steden")])
         self.assertEqual(self.p.disabled, 0)
         for naam in bd.CATEGORIE_NAAM.values():
             self.assertIn(f'<span class="wl-naam">{bd.escape(naam)}</span>', self.html)
@@ -192,7 +192,7 @@ class PaneelHTML(unittest.TestCase):
 
     def test_getalvelden_en_sorteren(self):
         leads = bd.maak_leads(self.lijst, landelijk=True)[0]
-        html = bd.filter_html({**bd.gemeente_filter(self.lijst, 25), **bd.bereik_filter(leads)})
+        html = bd.filter_html({**bd.gemeente_filter(self.lijst), **bd.bereik_filter(leads)})
         p = Paneel(html)
         velden = re.findall(r'<input id="(wl-[a-z0-9]+-(?:van|tm))"', html)
         self.assertEqual(velden, ["wl-score-van", "wl-bj-van", "wl-bj-tm", "wl-m2-van", "wl-m2-tm", "wl-vbo-van",
@@ -279,7 +279,7 @@ class Tellingen(unittest.TestCase):
     """VA-68 crit. 1-6 op een vaste lijst: elk filter alleen, en samen (EN tussen, OF binnen)."""
 
     def setUp(self):
-        lijst = [pand(1, "Amsterdam"), pand(2, "Amsterdam"), pand(3, "Leiden"), pand(4, "Baarn", groot=False)]
+        lijst = [pand(1, "Amsterdam"), pand(2, "Amsterdam"), pand(3, "Leiden"), pand(4, "Baarn", hoogste=False)]
         lijst[0]["categorieen"] = ["A", "C"]
         lijst[2]["categorieen"] = ["A"]
         # VA-108: de tags komen uit de BAG-status van het record, niet meer uit de score-opbouw.
@@ -287,7 +287,7 @@ class Tellingen(unittest.TestCase):
         lijst[2]["pandstatus"] = "Verbouwing pand"
         self.leads = bd.maak_leads(lijst, landelijk=True)[0]
 
-    def test_gebied_uit_grote_gemeente(self):
+    def test_gebied_uit_locatieprioriteit(self):
         self.assertEqual([d["gg"] for d in self.leads], [1, 1, 1, 0])
         self.assertNotIn("gg", bd.maak_leads([pand(1, "Delft")], landelijk=False)[0][0])
 
@@ -298,8 +298,8 @@ class Tellingen(unittest.TestCase):
         self.assertEqual(tel(L, cat=["D"]), 0)
         self.assertEqual(tel(L, sig=["leeg"]), 2)
         self.assertEqual(tel(L, sig=["leeg", "verbouwing"]), 3)
-        self.assertEqual(tel(L, geb=["elders"]), 1)
-        self.assertEqual(tel(L, geb=["groot", "elders"]), 4)  # beide is hetzelfde als geen
+        self.assertEqual(tel(L, geb=["secundair"]), 1)
+        self.assertEqual(tel(L, geb=["hoogste", "secundair"]), 4)  # beide is hetzelfde als geen
         self.assertEqual(tel(L, gemeente="Amsterdam", cat=["C"], sig=["leeg"]), 1)  # EN
         self.assertEqual(tel(L, gemeente="Leiden", cat=["A"], sig=["leeg"]), 0)
 
@@ -357,19 +357,20 @@ class EchteWerklijst(unittest.TestCase):
     def test_controlecijfers(self):
         L = self.leads
         self.assertEqual(len(L), 500)
-        # Opnieuw geteld op de werklijst van november met de v1.1-score (VA-108, 2026-12-08).
-        for f, n in [({"cat": ["D"]}, 25), ({"cat": ["A", "C"]}, 47), ({"sig": ["leeg"]}, 75),
-                     ({"sig": ["verbouwing"]}, 9), ({"sig": ["leeg", "verbouwing"]}, 82),
-                     ({"geb": ["groot"]}, 450), ({"geb": ["elders"]}, 50), ({"gemeente": "Amsterdam"}, 40),
+        # Opnieuw geteld uit de CSV van november met de aangescherpte criteria (2026-12-22).
+        for f, n in [({"cat": ["D"]}, 0), ({"cat": ["A", "C"]}, 6), ({"sig": ["leeg"]}, 1),
+                     ({"sig": ["verbouwing"]}, 19), ({"sig": ["leeg", "verbouwing"]}, 20),
+                     ({"geb": ["hoogste"]}, 500), ({"geb": ["secundair"]}, 0), ({"gemeente": "Amsterdam"}, 60),
                      ({"gemeente": "Leiden", "cat": ["A"], "sig": ["leeg"]}, 0),
+                     ({"gemeente": "Haarlem", "sig": ["leeg"]}, 1), ({"gemeente": "Utrecht", "cat": ["A"]}, 1),
                      ({"gemeente": "Amsterdam", "cat": ["C"], "sig": ["verbouwing"]}, 0)]:
             with self.subTest(**{k: str(v) for k, v in f.items()}):
                 self.assertEqual(tel(L, **f), n)
 
     def test_controlecijfers_met_getalfilters(self):
         # VA-69 crit. 8: Lumi's adressen letterlijk, met "tot en met 1939" en score + oppervlakte samen.
-        for zoek, n in [("min_score=80", 0), ("bouwjaar_tm=1939", 474), ("bouwjaar_van=1850&bouwjaar_tm=1900", 73),
-                        ("min_score=75&m2_van=500", 0), ("categorie=A,C&signaal=verbouwing&bouwjaar_tm=1939", 1)]:
+        for zoek, n in [("min_score=80", 0), ("bouwjaar_tm=1939", 493), ("bouwjaar_van=1850&bouwjaar_tm=1900", 102),
+                        ("min_score=61&m2_van=150", 3), ("categorie=A,C&signaal=verbouwing&bouwjaar_tm=1939", 0)]:
             with self.subTest(zoek):
                 self.assertEqual(tel(self.leads, **uit_adres(zoek)), n)
 
@@ -381,19 +382,19 @@ class EchteWerklijst(unittest.TestCase):
     def test_eerste_vijf_per_sortering(self):
         # VA-70 crit. 8, vastgezet op de werklijst van november; de pagina toont dezelfde volgorde.
         verwacht = {
-            # VA-108: opnieuw vastgezet op de werklijst van november met de v1.1-score.
-            ("score", "af"): ["0202100000226764", "0392100000019548", "0935100000010738", "0014100010932047",
-                              "0637100000154254"],
-            ("score", "op"): ["0479100000014884", "0546100000040126", "0392100000001593", "0193100000049557",
-                              "0479100000039093"],
-            ("bouwjaar", "op"): ["0344100000035361", "0344100000034210", "0014100010954918", "0687100000028123",
-                                 "0392100000036011"],
-            ("bouwjaar", "af"): ["0200100000950987", "0275100000006850", "1598100000006391", "0392100000074585",
-                                 "0106100000007777"],
-            ("oppervlakte", "af"): ["0081100000003553", "0014100010932047", "0758100000094157", "0392100000018082",
-                                    "0796100000279071"],
-            ("oppervlakte", "op"): ["0867100000038903", "0392100000019548", "0392100000034839", "1742100000010258",
-                                    "0014100010954918"],
+            # Opnieuw vastgezet, geteld uit de CSV van november met de aangescherpte criteria (2026-12-22).
+            ("score", "af"): ["0392100000019548", "0344100000020649", "0344100000053998", "0344100000012946",
+                              "0599100000602507"],
+            ("score", "op"): ["0758100000040338", "0392100000040682", "0599100000107952", "0503100000026152",
+                              "0392100000042757"],
+            ("bouwjaar", "op"): ["0344100000012471", "0344100000021435", "0344100000043745", "0344100000027284",
+                                 "0344100000015999"],
+            ("bouwjaar", "af"): ["0344100000080605", "0363100012182632", "0758100000009826", "0344100000011546",
+                                 "0629100000007022"],
+            ("oppervlakte", "af"): ["0518100000231020", "0518100000242944", "0344100000064979", "0772100000284344",
+                                    "0518100000216853"],
+            ("oppervlakte", "op"): ["0344100000024881", "0363100012179367", "0344100000066695", "0392100000019548",
+                                    "0363100012176777"],
         }
         for (s, r), ids in verwacht.items():
             with self.subTest(sorteer=s, richting=r):
@@ -405,8 +406,8 @@ class EchteWerklijst(unittest.TestCase):
         # en het paneel laat zien waarom: binnen Leiden en A is 'Leegstaand' 0.
         L = self.leads
         self.assertEqual(tel(L, gemeente="Leiden", cat=["A"], sig=["leeg"]), 0)
-        self.assertEqual(tel(L, gemeente="Leiden", cat=["A"], sig=["verbouwing"]), 0)  # VA-108: ook 0 op de nieuwe lijst
-        self.assertEqual(sum(1 for d in L if d["gg"] == 1), 450)
+        self.assertEqual(tel(L, gemeente="Leiden", cat=["A"], sig=["verbouwing"]), 0)
+        self.assertEqual(sum(1 for d in L if d["gg"] == 1), 500)
 
 
 if __name__ == "__main__":

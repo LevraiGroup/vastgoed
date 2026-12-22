@@ -90,8 +90,9 @@ def payload_nl(cfg, t):
 # Opvallende getallen die nergens anders staan, zodat een vondst op de pagina alleen uit de bouw kan komen.
 T = {"vbo": 9876543, "panden": 6543219, "uitgesloten": 471113, "a_e": 432109,
      "categorieen": {"A": 41231, "B": 52341, "C": 173451, "D": 154561, "E": 131671},
-     "geschikt": 261113, "werklijst": 437, "werklijst_25": 391, "werklijst_overig": 46, "drempel": 9,
-     "maand": "2026-12", "aantal_grote_gemeenten": 23}
+     "geschikt": 261113, "geschikt_hoogste": 200111, "geschikt_secundair": 61002, "werklijst": 437,
+     "werklijst_hoogste": 391, "werklijst_secundair": 46, "drempel": 9, "aanleveren": 70, "maand": "2026-12",
+     "steden_hoogste": 10, "steden_secundair": 11}
 
 
 def bouw(cfg, t=T):
@@ -100,7 +101,7 @@ def bouw(cfg, t=T):
 
 
 class ScoreGrenzenKloptMetDeCode(unittest.TestCase):
-    """VA-99 crit. 3 (Nova Q4): SCORE_GRENZEN tegen categoriseer(), op de grens. De score zelf: test_leadscore_v11."""
+    """VA-99 crit. 3 (Nova Q4): SCORE_GRENZEN tegen categoriseer(), op de grens. De score zelf: test_leadscore."""
 
     def setUp(self):
         self.cfg = cfg_basis()
@@ -174,20 +175,18 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         _, p = bouw(cfg_basis())
         z = tekst(p.zichtbaar)
         for n in ("9.876.543", "6.543.219", "432.109", "261.113", "A 41.231", "B 52.341", "C 173.451",
-                  "D 154.561", "E 131.671", "391 + 46", "uit de 23 grootste gemeenten", "Score 9 of hoger",
+                  "D 154.561", "E 131.671", "391 + 46", "hoogste prioriteit", "secundair", "Score 9 of hoger",
                   "december 2026", "471.113 panden vallen hierdoor af"):
             self.assertIn(n, z)
         sr = tekst(p.alles)
-        self.assertIn("391 uit de 23 grootste gemeenten en 46 elders", sr)
+        self.assertIn("391 in steden met de hoogste prioriteit en 46 in secundaire steden", sr)
         self.assertIn("A, Winkel + wonen: 41.231", sr)
 
     def test_werklijst_zonder_zichtbaar_totaal_wel_voor_de_schermlezer(self):
         _, p = bouw(cfg_basis())
         self.assertNotIn("437", tekst(p.zichtbaar))
         self.assertIn("Werklijst — 437 panden", tekst(p.alles))
-        # ook de plaatsen staan als twee delen, nooit als totaal (Nova Q1): 500 = 450 + 50
-        self.assertNotRegex(tekst(p.zichtbaar), r"(?<![\d.])500(?![\d.])")
-        self.assertIn("450 plaatsen", tekst(p.zichtbaar))
+        self.assertNotRegex(tekst(p.zichtbaar), r"(?<![\d.])500(?![\d.])")   # ook het maximum van de lijst niet (Nova Q1)
 
     def test_register_zonder_getal_tot_va103(self):
         html, p = bouw(cfg_basis())
@@ -200,9 +199,12 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         cfg = cfg_basis()
         cfg["drempels"]["score_min_voor_werklijst"] = 11
         cfg["drempels"]["werklijst_max"] = 700
-        cfg["drempels"]["werklijst_aandeel_overig"] = 0.2
-        cfg["score"]["woonfunctie"] = 7
-        cfg["score"]["oppervlakte_max"] = 250
+        cfg["drempels"]["score_min_aanleveren"] = 77
+        cfg["score"]["leegstand"] = 17
+        cfg["score"]["locatie"]["secundair"] = 13
+        cfg["score"]["eigendom"][0]["langer_dan"] = 33
+        cfg["score"]["oppervlakte"][0]["tot_en_met"] = 140
+        cfg["locaties"]["secundair"] = [{"woonplaats": "Zwolle", "gemeentecode": "0193"}]
         cfg["klassen"][0]["vanaf"] = 90
         cfg["categorieen"]["C_klein_wooncomplex"]["woon_vbo_max"] = 17
         cfg["categorieen"]["A_winkel_wonen"]["opp_max"] = 1200
@@ -210,27 +212,28 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         cfg["uitsluitingen"]["status_uitsluiten"] = ["Pand gesloopt", "Nep status"]
         _, p = bouw(cfg)
         z = tekst(p.zichtbaar)
-        for verwacht in ("bij 11 punten of meer", "Woonfunctie+7", "hooguit 250 m²+5",
+        for verwacht in ("bij 11 punten of meer", "een lead bij 77 punten of meer", "geen bevestiging.+17",
+                         "secundaire stad 13.", "Langer dan 33 jaar 15", "Tot en met 140 m² 5", "13 punten: Zwolle.",
+                         "buiten de 11 steden van Levrai",
                          "A+ · Direct beoordelen voor acquisitie90+", "3 tot en met 17 woningen", "150–1.200 m²",
-                         "groter dan 2.500 m²", "‘Pand gesloopt’ of ‘Nep status’",
-                         "560 plaatsen voor panden in de 23 gemeenten", "en 140 voor panden daarbuiten"):
+                         "groter dan 2.500 m²", "‘Pand gesloopt’ of ‘Nep status’"):
             self.assertIn(verwacht, z)
 
     def test_energielabel_staat_uit_tot_de_bron_aan_staat(self):
         cfg = cfg_basis()
         cfg["bronnen"]["energielabel"]["actief"] = False
         z = tekst(bouw(cfg)[1].zichtbaar)
-        self.assertIn("Energielabel D, E, F of GStaat uit: telt nu niet mee.uit", z)
+        self.assertIn("EnergielabelStaat uit: telt nu niet mee.uit", z)
         cfg["bronnen"]["energielabel"]["actief"] = True
         z = tekst(bouw(cfg)[1].zichtbaar)
-        self.assertIn("Energielabel D, E, F of GGeen geregistreerd label is onbekend: nader onderzoeken.+10", z)
+        self.assertIn("EnergielabelF of G 10, D of E 8; beter 0. Geen geregistreerd label is onbekend: nader onderzoeken.+10", z)
         self.assertNotIn("Staat uit", z)
 
     def test_bouwjaar_staat_als_schijven_in_de_score(self):
         cfg = cfg_basis()
         cfg["score"]["bouwjaar"][0]["tot"] = 1950
         z = tekst(bouw(cfg)[1].zichtbaar)
-        self.assertIn("Bouwjaar: vóór 1950 10; 1950–1969 8; 1970–1990 5+10", z)
+        self.assertIn("BouwjaarVóór 1950 5, 1950–1969 4, 1970–1990 3; later 0.+5", z)
 
     def test_jaren_zonder_punt_getallen_met_punt(self):
         z = tekst(bouw(cfg_basis())[1].zichtbaar)
@@ -253,7 +256,7 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
     def test_gebied_heeft_geen_verdeling(self):
         cfg = cfg_basis()
         bron = [{"woonplaats": "Delft", "bestand": "vbo_delft.json", "ophaaldatum": "2026-08-04"}]
-        panden = [{"uitgesloten": False, "categorieen": ["A", "C"], "leadscore": 45, "aantal_vbo": 3},
+        panden = [{"uitgesloten": False, "categorieen": ["A", "C"], "leadscore": 60, "aantal_vbo": 3},
                   {"uitgesloten": False, "categorieen": ["C"], "leadscore": 25, "aantal_vbo": 5},
                   {"uitgesloten": True, "categorieen": [], "leadscore": 0, "aantal_vbo": 2}]
         payload = {"gebied": "Delft", "bron": bron, "kantoor": bd.kantoor("Delft", bron, panden, 1, cfg)}
@@ -263,7 +266,7 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         z = tekst(p.zichtbaar)
         self.assertIn("Verblijfsobjecten10", z)
         self.assertIn("in Delft, uit de BAG van 4 augustus 2026", z)
-        self.assertIn("Score 40 of hoger1", z)
+        self.assertIn("Score 55 of hoger1", z)
         self.assertIn("hoogst scorende panden van Delft", z)
         self.assertNotIn("—", tekst(p.alles).split("Werklijst")[-1][:3])
 
@@ -276,7 +279,7 @@ class DelftMetAndereConfig(unittest.TestCase):
         cfg = cfg_basis()
         cfg["doelgebied"] = {"steden": ["Delft"], "provincies": [], "nederland": False}
         cfg["drempels"]["score_min_voor_werklijst"] = 11
-        cfg["score"]["woonfunctie"] = 6
+        cfg["score"]["leegstand"] = 19
         with mock.patch.object(bd, "load_config", return_value=cfg):
             payload = bd.bouw_payload()
             html = bd.bouw_brein(payload, cfg)
@@ -289,7 +292,7 @@ class DelftMetAndereConfig(unittest.TestCase):
         self.assertIn(f"Panden{bd.nl_getal(len(panden))}", z)
         self.assertIn(f"Categorie A–E{bd.nl_getal(len(act))}", z)
         self.assertIn(f"Score 11 of hoger{bd.nl_getal(sum(1 for p in voorraad if p['leadscore'] >= 11))}", z)
-        self.assertIn("Woonfunctie+6", z)
+        self.assertIn("geen bevestiging.+19", z)
         # en gelijk aan de kerncijfers van het dashboard voor dezelfde bouw
         self.assertEqual(payload["kpi"][3]["v"], bd.nl_getal(sum(1 for p in voorraad if p["leadscore"] >= 11)))
 

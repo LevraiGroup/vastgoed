@@ -30,8 +30,8 @@ PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import cbs_gemeenten  # noqa: E402
 import maandrun  # noqa: E402
+import nederland  # noqa: E402
 import snapshots  # noqa: E402
 from selectie import load_config  # noqa: E402
 from test_ep_online import ZIPNAAM, csv_tekst, maak_zip  # noqa: E402
@@ -39,14 +39,18 @@ from test_ingest_gpkg import geom, maak_gpkg  # noqa: E402
 
 DATUM = "2026-12-01"
 LAST_CHANGE = "2026-11-30T23:00:12.563Z"  # 1 december in Nederlandse tijd (wintertijd)
-GROOT = [g["gemeentecode"] for g in cbs_gemeenten.lees() if g["rang"] <= 25]
+PLAATS = {s["gemeentecode"]: s["woonplaats"] for s in nederland.steden(load_config())}   # de 21 steden van Levrai
+STEDEN = list(PLAATS)
 NEGEER = shutil.ignore_patterns(".git", "data", "tests", "__pycache__", "*.pyc", ".claude")
 DEKKINGSREGEL = ("LET OP: 9 van 10 verblijfsobjecten geschreven; 1 ontbreken. "
                  "De snapshot is toch geschreven.")
 
 
 def rijen_gpkg(codes, slechte_geom=True):
-    """Per gemeente één pand met een winkel en een woning (categorie A; v1.1-score 40 in een grote gemeente, anders 30)."""
+    """
+    Per stad één pand met een winkel en een woning, 220 m² uit 1900, buiten gebruik: locatie 25 of 19, leegstand 20,
+    oppervlakte 3, bouwjaar 5, ontwikkeling 5 = 58 in een stad met de hoogste prioriteit, 52 in een secundaire.
+    """
     rijen = []
     for n, code in enumerate(codes):
         pand = f"{code}10000{n:07d}"
@@ -54,7 +58,7 @@ def rijen_gpkg(codes, slechte_geom=True):
             ident = f"{code}01000{n:06d}{k}"
             g = b"" if (slechte_geom and n == 0 and k == 0) else geom(84000.0 + n, 447000.0 + k)
             rijen.append((ident, f"http://bag/{ident}", opp, "Verblijfsobject in gebruik", doel, "Markt", 1 + k,
-                          None, None, f"{1000 + n}AA", f"Plaats {code}", 1900, pand, "Pand in gebruik",
+                          None, None, f"{1000 + n}AA", PLAATS.get(code, f"Plaats {code}"), 1900, pand, "Pand buiten gebruik",
                           f"9{n:03d}", code, g))
     return rijen
 
@@ -107,7 +111,7 @@ class Keten(unittest.TestCase):
 
     def test_keten_bouwt_de_nieuwe_maand_en_daarna_is_er_niets_te_doen(self):
         self.label_uit()
-        self.gpkg(GROOT + ["1234"])
+        self.gpkg(STEDEN + ["1234"])
         uit = self.project / "output"
         vorige = uit / "werklijst_nederland_2026-11.csv"
         self.assertTrue(vorige.is_file(), "de vorige maand staat in git en hoort mee te komen")
@@ -125,9 +129,8 @@ class Keten(unittest.TestCase):
         nieuw = uit / "werklijst_nederland_2026-12.csv"
         self.assertTrue(nieuw.is_file())
         with open(nieuw, encoding="utf-8-sig") as fh:
-            # VA-108: woon 15 + bouwjaar 1900 10 + 220 m² 5 = 30, en een grote gemeente +10 = 40. Alleen de 25 grote
-            # gemeenten halen de drempel van 40; het pand elders (30) niet.
-            self.assertEqual(len(fh.read().splitlines()) - 1, 25)
+            # Alleen de 10 steden met de hoogste prioriteit halen de 55 (rijen_gpkg); 1234 is geen stad van Levrai.
+            self.assertEqual(len(fh.read().splitlines()) - 1, 10)
         self.assertEqual(sha(vorige), voor["vorige"], "de vorige werklijst moet byte-gelijk blijven")
         self.assertNotEqual(sha(uit / "proefresultaat_20_nederland.csv"), voor["proef"])
         self.assertNotEqual(sha(self.project / "design" / "index.html"), voor["pagina"])
@@ -135,7 +138,7 @@ class Keten(unittest.TestCase):
         # Ook het dedup-register (in git) groeit: wie publiceert (VA-74), moet het meenemen.
         nu_register = register.read_text(encoding="utf-8-sig").splitlines()
         self.assertEqual(nu_register[:len(regels_register)], regels_register)
-        self.assertEqual(len(nu_register) - len(regels_register), 25)  # VA-108: zie hierboven
+        self.assertEqual(len(nu_register) - len(regels_register), 10)
         # De datamap is een instelling: snapshot en panden_nederland.json staan daar, niet in het project.
         self.assertIn("bag_nl_2026-12-01.sqlite", os.listdir(self.data))
         self.assertTrue((self.data / "panden_nederland.json").is_file())
@@ -144,7 +147,7 @@ class Keten(unittest.TestCase):
         self.assertTrue(any(w["stap"] == "ingest_gpkg.py" and "geometrieën niet leesbaar" in w["tekst"]
                             for w in r["waarschuwingen"]), r["waarschuwingen"])
         self.assertEqual({k: r["dekking"][k] for k in ("snapshot", "verwacht", "geschreven", "ontbreekt", "tekst")},
-                         {"snapshot": "bag_nl_2026-12-01.sqlite", "verwacht": 52, "geschreven": 52,
+                         {"snapshot": "bag_nl_2026-12-01.sqlite", "verwacht": 44, "geschreven": 44,
                           "ontbreekt": 0, "tekst": None})
         # Criterium 6: alles wat er was, is er nog.
         self.assertLessEqual(bestanden_voor,
@@ -160,9 +163,9 @@ class Keten(unittest.TestCase):
         self.assertEqual(alle_bestanden(self.tmp), bestanden_na)
         self.assertEqual(sha(self.project / "design" / "index.html"), pagina)
 
-    def test_ontbrekende_grote_gemeente_stopt_voor_het_dashboard_en_de_volgende_nacht_ingest_niet_opnieuw(self):
+    def test_ontbrekende_stad_stopt_voor_het_dashboard_en_de_volgende_nacht_ingest_niet_opnieuw(self):
         self.label_uit()
-        self.gpkg(GROOT[1:] + ["1234"])  # Amsterdam (de grootste) ontbreekt: NederlandFout
+        self.gpkg(STEDEN[1:] + ["1234"])  # Amsterdam ontbreekt: NederlandFout
         pagina = sha(self.project / "design" / "index.html")
         code, uitvoer, r = self.draai()
         self.assertEqual(code, 1, uitvoer)
@@ -187,7 +190,7 @@ class Keten(unittest.TestCase):
         # op en koppelt het; zonder EP_ONLINE_API_KEY en zonder maandbestand stopt hij bij het ophalen, met de
         # melding van ep_online.py, en draait run_proef.py niet (geen netwerk: zonder sleutel geen verzoek).
         self.assertTrue(load_config()["bronnen"]["energielabel"]["actief"], "deze test gaat over de config in git")
-        self.gpkg(GROOT + ["1234"])
+        self.gpkg(STEDEN + ["1234"])
         pagina = sha(self.project / "design" / "index.html")
         code, uitvoer, r = self.draai()
         self.assertEqual(code, 1, uitvoer)
@@ -202,7 +205,7 @@ class Keten(unittest.TestCase):
         labelmap = self.data / "energielabel"
         labelmap.mkdir(parents=True)
         maak_zip(labelmap / ZIPNAAM, csv_tekst())
-        self.gpkg(GROOT + ["1234"])
+        self.gpkg(STEDEN + ["1234"])
         code, uitvoer, r = self.draai()
         self.assertEqual(code, 0, uitvoer)
         self.assertEqual(r["uitkomst"], "gebouwd")
@@ -217,7 +220,7 @@ class Keten(unittest.TestCase):
 
     def test_dashboard_faalt_en_de_volgende_nacht_alleen_het_dashboard(self):
         self.label_uit()
-        self.gpkg(GROOT + ["1234"])
+        self.gpkg(STEDEN + ["1234"])
         pagina = self.project / "design" / "index.html"
         oud = pagina.read_bytes()
         pagina.unlink()

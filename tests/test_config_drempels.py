@@ -18,7 +18,9 @@ import selectie  # noqa: E402
 
 GOED = {"score": {"schaal_max": 26},
         "drempels": {"score_min_voor_werklijst": 8, "werklijst_min": 200, "werklijst_max": 500,
-                     "aantal_grote_gemeenten": 25, "werklijst_aandeel_overig": 0.10}}
+                     "score_min_aanleveren": 20},
+        "locaties": {"hoogste": [{"woonplaats": "Delft", "gemeentecode": "0503"}],
+                     "secundair": [{"woonplaats": "Arnhem", "gemeentecode": "0202"}]}}
 
 
 def met(**drempels):
@@ -44,6 +46,10 @@ class Drempels(unittest.TestCase):
             "score_min_voor_werklijst = 'acht' is geen getal": met(score_min_voor_werklijst="acht"),
             "score_min_voor_werklijst = nan is geen getal": met(score_min_voor_werklijst=float("nan")),
             "score_min_voor_werklijst = 27 is hoger dan score.schaal_max = 26": met(score_min_voor_werklijst=27),
+            "score_min_voor_werklijst = 21 is hoger dan drempels.score_min_aanleveren = 20":
+                met(score_min_voor_werklijst=21),
+            "score_min_aanleveren = 'veel' is geen getal": met(score_min_aanleveren="veel"),
+            "score_min_aanleveren = 27 is hoger dan score.schaal_max = 26": met(score_min_aanleveren=27),
         }
         for verwacht, cfg in gevallen.items():
             with self.subTest(verwacht=verwacht):
@@ -51,19 +57,25 @@ class Drempels(unittest.TestCase):
                 self.assertEqual(len(fouten), 1, fouten)
                 self.assertIn(verwacht, fouten[0])
 
-    def test_landelijke_sleutels_verplicht(self):
-        # VA-37 crit. 6: geen standaardwaarde in de code; een ontbrekende sleutel wordt genoemd.
-        for sleutel in ("aantal_grote_gemeenten", "werklijst_aandeel_overig"):
-            with self.subTest(sleutel=sleutel):
+    def test_aanlevergrens_en_locaties_verplicht(self):
+        c = copy.deepcopy(GOED)
+        del c["drempels"]["score_min_aanleveren"]
+        fouten = selectie.controleer_drempels(c)
+        self.assertEqual(len(fouten), 1)
+        self.assertIn("drempels.score_min_aanleveren = None", fouten[0])
+        for stuk in (None, [], [{"woonplaats": "Delft"}], [{"woonplaats": "Delft", "gemeentecode": 503}],
+                     [{"woonplaats": "", "gemeentecode": "0503"}]):
+            with self.subTest(stuk=stuk):
                 c = copy.deepcopy(GOED)
-                del c["drempels"][sleutel]
+                c["locaties"]["hoogste"] = stuk
                 fouten = selectie.controleer_drempels(c)
                 self.assertEqual(len(fouten), 1)
-                self.assertIn(f"drempels.{sleutel} = None", fouten[0])
+                self.assertIn("locaties.hoogste", fouten[0])
 
     def test_grenswaarden_mogen(self):
         self.assertEqual(selectie.controleer_drempels(met(werklijst_min=0, werklijst_max=1)), [])
-        self.assertEqual(selectie.controleer_drempels(met(werklijst_min=500, score_min_voor_werklijst=26)), [])
+        self.assertEqual(selectie.controleer_drempels(met(werklijst_min=500, score_min_voor_werklijst=26,
+                                                             score_min_aanleveren=26)), [])
 
     def test_run_stopt_voor_het_schrijven(self):
         err = io.StringIO()

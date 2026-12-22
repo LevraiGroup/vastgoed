@@ -1,6 +1,9 @@
 """
 Kadaster Koopsom voor elke lead in de top 20, één keer, vanzelf (VA-114).
 
+Sinds de criteria van december 2026 horen daar ook de kandidaten bij die een plaats in de top hebben maar nog "in
+onderzoek" zijn (top20.py): hun eigendomsduur beslist of ze de 70 punten halen. De grenzen zijn dezelfde gebleven.
+
 Ayman, 2026-12-10: "alleen voor de 20 kwalitatieve leads" en, na Rex's onderzoek (geen product van € 0,15; het
 goedkoopste met een verkoopdatum is KadasterCheck Koopsom, € 0,45 per adres): "20 per dag, plafond €80".
 
@@ -54,6 +57,7 @@ class Verrijker:
         self._top: set[str] = set()
         self._vol_week = ""        # de week waarin de bewaker 429 gaf: die week niets meer
         self._stil_dag = ""        # de dag waarop een bronbrede fout kwam: die dag niets meer
+        self._stil_reden = "morgen"   # voor wacht(): 'uit' als het aan de instelling ligt (sleutel, prijs, opslag)
         self._mislukt: dict[str, str] = {}   # pand -> dag van een mislukte poging zonder grootboekpost (404, 422, 502)
         self._draad = None
         if start:
@@ -73,6 +77,14 @@ class Verrijker:
             return self.bewaker.antwoorden.haal(BRON, pand_id) is not None
         except Exception:  # noqa: BLE001
             return False
+
+    def wacht(self) -> str:
+        """
+        Waarom er nu niets wordt opgezocht: 'week' (weekplafond bereikt), 'uit' (geen sleutel, prijs of opslag op
+        de server), 'morgen' (fout bij de bron) of ''.
+        """
+        with self._slot:
+            return "week" if self._vol_week == self._week() else self._stil_reden if self._stil_dag == self._dag() else ""
 
     def vandaag_geprobeerd(self, pand_id: str) -> bool:
         """Staat er in het grootboek een post voor deze bron en dit pand van vandaag (Amsterdam)? Onleesbaar: ja."""
@@ -168,4 +180,5 @@ class Verrijker:
         if status in (503, 500) or uitkomst in BRONBREED:   # geldt voor elke lead: vandaag niets meer
             with self._slot:
                 self._stil_dag = self._dag()
+                self._stil_reden = "uit" if status == 503 else "morgen"
             self.log("TOP20 VERRIJKING: tot morgen stil, de fout geldt voor elke lead")

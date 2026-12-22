@@ -256,45 +256,47 @@ class TestWerklijstDelft(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             cls.panden = selectie.verwerk(["Delft"], cls.cfg, "Delft", snapshot=AUGUSTUS_SNAPSHOT)
 
-    def test_v11_geeft_in_delft_2_panden(self):
-        # VA-108: zonder energielabel en gemeente haalt Delft de drempel van 40 alleen met BAG-leegstand.
+    def test_zonder_labels_geen_kandidaat_in_delft(self):
+        # Zonder energielabel en Kadaster haalt een Delfts pand hooguit 40 punten; een kandidaat vraagt er 55.
         lijst, n = selectie.werklijst(self.panden, self.cfg, MAAND)
-        self.assertEqual((n, len(lijst)), (2, 2))
-        self.assertEqual([p["leadscore"] for p in lijst], [45, 45])
+        self.assertEqual((n, len(lijst)), (0, 0))
+        self.assertEqual(max(p["leadscore"] for p in self.panden if not p["uitgesloten"]), 40)
 
     def test_augustus_en_september_verschillen_op_de_grensscore(self):
-        # De maandloting (VA-32) op een lagere drempel: 2 boven de grensscore 30, 498 van de 7.562 erop.
+        # De maandloting (VA-32) op een lagere drempel: 83 boven de grensscore 39, 417 van de 660 erop.
         cfg = cfg_met(score_min_voor_werklijst=28)
         aug, n = selectie.werklijst(self.panden, cfg, "2026-08")
         sep, _ = selectie.werklijst(self.panden, cfg, "2026-09")
-        self.assertEqual(n, 10_117)
+        self.assertEqual(n, 19_873)
         for lijst in (aug, sep):
             self.assertEqual(len(lijst), 500)
-            self.assertEqual(sum(p["leadscore"] > 30 for p in lijst), 2)
-            self.assertEqual(min(p["leadscore"] for p in lijst), 30)
-        self.assertEqual({p["bag_pand_id"] for p in aug if p["leadscore"] > 30},
-                         {p["bag_pand_id"] for p in sep if p["leadscore"] > 30})
-        self.assertNotEqual({p["bag_pand_id"] for p in aug if p["leadscore"] == 30},
-                            {p["bag_pand_id"] for p in sep if p["leadscore"] == 30})
+            self.assertEqual(sum(p["leadscore"] > 39 for p in lijst), 83)
+            self.assertEqual(min(p["leadscore"] for p in lijst), 39)
+        self.assertEqual({p["bag_pand_id"] for p in aug if p["leadscore"] > 39},
+                         {p["bag_pand_id"] for p in sep if p["leadscore"] > 39})
+        self.assertNotEqual({p["bag_pand_id"] for p in aug if p["leadscore"] == 39},
+                            {p["bag_pand_id"] for p in sep if p["leadscore"] == 39})
 
     def test_omgekeerde_invoer_geeft_dezelfde_delft_werklijst(self):
-        a, _ = selectie.werklijst(self.panden, self.cfg, MAAND)
-        b, _ = selectie.werklijst(list(reversed(self.panden)), self.cfg, MAAND)
+        cfg = cfg_met(score_min_voor_werklijst=28)
+        a, _ = selectie.werklijst(self.panden, cfg, MAAND)
+        b, _ = selectie.werklijst(list(reversed(self.panden)), cfg, MAAND)
+        self.assertEqual(len(a), 500)
         self.assertEqual(ids(a), ids(b))
 
     def test_de_vastgelegde_werklijst_van_augustus(self):
-        # Opnieuw vastgelegd in VA-108: 2 rijen met de v1.1-score.
+        # Opnieuw vastgelegd met de aangescherpte criteria: geen kandidaat, alleen de kopregel.
         lijst, _ = selectie.werklijst(self.panden, self.cfg, MAAND)
         with open(WERKLIJST_CSV, encoding="utf-8-sig", newline="") as fh:
             rijen = list(csv.DictReader(fh, delimiter=";"))
-        self.assertEqual(len(rijen), 2)
+        self.assertEqual(len(rijen), 0)
         self.assertEqual([r["bag_pand_id"] for r in rijen], ids(lijst))
 
     def test_werklijst_max_uit_de_config_verandert_de_lijst(self):
         lijst, n = selectie.werklijst(self.panden, cfg_met(score_min_voor_werklijst=28, werklijst_max=50), MAAND)
-        self.assertEqual((len(lijst), n), (50, 10_117))
+        self.assertEqual((len(lijst), n), (50, 19_873))
         lijst, n = selectie.werklijst(self.panden, cfg_met(score_min_voor_werklijst=28, werklijst_max=20_000), MAAND)
-        self.assertEqual((len(lijst), n), (10_117, 10_117))
+        self.assertEqual((len(lijst), n), (19_873, 19_873))
 
     def test_geen_waarschuwing_bij_1668_geschikte_panden(self):
         self.assertIsNone(selectie.werklijst_waarschuwing(1_668, self.cfg))
@@ -321,7 +323,7 @@ class TestWerklijstDelft(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()), \
                     contextlib.redirect_stderr(fout):
                 self.assertEqual(run_proef.main(), 0)
-            self.assertIn("WAARSCHUWING", fout.getvalue())  # VA-108: 2 geschikte panden, minder dan werklijst_min
+            self.assertIn("WAARSCHUWING", fout.getvalue())  # geen kandidaat, minder dan werklijst_min
 
             pad = uit / "werklijst_delft_2026-08.csv"
             self.assertTrue(pad.exists(), sorted(p.name for p in uit.iterdir()))
@@ -334,14 +336,14 @@ class TestWerklijstDelft(unittest.TestCase):
                 lezer = csv.DictReader(fh, delimiter=";")
                 master = list(lezer)
                 self.assertEqual(kolommen, lezer.fieldnames)
-            self.assertEqual(len(rijen), 2)
-            self.assertEqual({r["datapeildatum"] for r in rijen}, {"2026-08-04"})
+            self.assertEqual(len(rijen), 0)
+            self.assertEqual({r["datapeildatum"] for r in master}, {"2026-08-04"})
             # Elke werklijstrij is letterlijk een rij uit de mastervoorraad.
             master_rijen = {tuple(r.items()) for r in master}
             for r in rijen:
                 self.assertIn(tuple(r.items()), master_rijen)
-            # Kolom voor kolom de vastgelegde augustusbestanden, opnieuw vastgelegd met de v1.1-score
-            # (VA-108); sindsdien is geen postcode meer verschoven.
+            # Kolom voor kolom de vastgelegde augustusbestanden, opnieuw vastgelegd met de aangescherpte
+            # criteria; sindsdien is geen postcode meer verschoven.
             for naam, vastgelegd, verschoven in (("werklijst_delft_2026-08.csv", WERKLIJST_CSV, 0),
                                                  ("mastervoorraad_delft.csv", MASTER_CSV, 0),
                                                  ("proefresultaat_20_delft.csv", PROEF_CSV, 0)):

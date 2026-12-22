@@ -23,6 +23,7 @@ from pathlib import Path
 import yaml
 
 import energielabels
+from eigendom import LABEL as EIGENDOM_LABEL
 import snapshots
 from gebieden import slug
 
@@ -30,6 +31,7 @@ BASE = Path(__file__).parent
 DATA = snapshots.datamap(BASE)  # VASTGOED_DATA of data/ (VA-73)
 
 # Indeling van BAG-gebruiksdoelen naar de functiegroepen uit de briefing.
+LOCATIERANGEN = ("hoogste", "secundair")   # de twee lijsten onder 'locaties' in config.yaml, in volgorde van voorrang
 FUNCTIEGROEP = {
     "woonfunctie": "woon",
     "winkelfunctie": "winkel",
@@ -192,6 +194,29 @@ def categoriseer(pand: dict, cfg: dict) -> list[str]:
     return cats
 
 
+def locatieprioriteit(pand: dict, cfg: dict) -> str:
+    """'hoogste' of 'secundair' (config.yaml 'locaties'), of '' als de woonplaats niet in de lijst van Levrai staat."""
+    plaats, code = pand.get("woonplaats") or "", pand.get("gemeentecode") or ""
+    for rang in LOCATIERANGEN:
+        for l in cfg["locaties"][rang]:
+            # De WFS-route (één stad) kent geen gemeentecode; dan beslist de woonplaats alleen.
+            if l["woonplaats"] == plaats and (not code or l["gemeentecode"] == code):
+                return rang
+    return ""
+
+
+def leegstaand(pand: dict) -> bool:
+    """Buiten gebruik volgens de BAG: een aanwijzing voor leegstand, geen bevestiging."""
+    return (pand.get("pandstatus") == "Pand buiten gebruik"
+            or "Verblijfsobject buiten gebruik" in (pand.get("vbo_statussen") or []))
+
+
+def bekende_oppervlakte(pand: dict, cfg: dict) -> float | None:
+    """De gebruiksoppervlakte van het pand, of None als de BAG er geen echte waarde voor heeft."""
+    opp = pand["totale_oppervlakte"]
+    return opp if opp > cfg["uitsluitingen"]["opp_onbekend_tot"] else None
+
+
 def uitsluiten(pand: dict, cfg: dict) -> list[str]:
     """Geef de redenen waarom een pand wordt uitgesloten (leeg = behouden)."""
     u = cfg["uitsluitingen"]
@@ -199,6 +224,8 @@ def uitsluiten(pand: dict, cfg: dict) -> list[str]:
     opp = pand["totale_oppervlakte"]
     bj = pand["bouwjaar"]
 
+    if not locatieprioriteit(pand, cfg):
+        redenen.append("locatie: buiten de steden van Levrai")
     if pand["pandstatus"] in u["status_uitsluiten"]:
         redenen.append(f"pandstatus: {pand['pandstatus']}")
     if opp > u["opp_groter_dan"]:
@@ -209,6 +236,8 @@ def uitsluiten(pand: dict, cfg: dict) -> list[str]:
     doelen = set(pand["gebruiksdoelen"])
     if doelen and doelen.issubset(set(u["enkel_gebruiksdoel_uitsluiten"])):
         redenen.append(f"uitsluitend {'/'.join(sorted(doelen))}")
+    elif u["woonfunctie_vereist"] and doelen and "woonfunctie" not in doelen and not leegstaand(pand):
+        redenen.append("geen woonfunctie en niet leegstaand")
 
     # Groot modern appartementencomplex.
     if (pand["aantal_vbo"] >= u["modern_complex_vbo_min"]
@@ -219,7 +248,7 @@ def uitsluiten(pand: dict, cfg: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Leadscore 0–100 volgens Levrai-briefing v1.1, sectie 05 (VA-108, Ayman 2026-12-08).
+# Leadscore 0–100 volgens Levrai's aangescherpte acquisitiecriteria van december 2026, deel 3 t/m 7.
 # criteria() geeft per criterium één regel; scoor() en score_opbouw() lezen dezelfde regels,
 # zodat score en uitleg nooit uiteenlopen.
 #   status:    "behaald" | "niet" | "inactief" (inactief = onbekend: 0 punten, wel vastgelegd)
@@ -263,84 +292,120 @@ def _bouwjaar_punten(bj: int, cfg: dict) -> int:
     return 0
 
 
-def _energielabel(pand: dict, cfg: dict) -> tuple[int, str, str]:
-    """(punten, zekerheid, detail) voor het energielabel. Geen geregistreerd label is onbekend (briefing v1.1)."""
-    punten = cfg["score"]["energielabel_slecht"]
+def _oppervlakte_punten(opp: float, cfg: dict) -> int:
+    for r in cfg["score"]["oppervlakte"]:
+        if opp <= r["tot_en_met"]:
+            return r["punten"]
+    return 0
+
+
+def hoogste_punten(trappen: list[dict]) -> int:
+    """Het maximum van een onderdeel met trappen (eigendom, energielabel, oppervlakte, bouwjaar)."""
+    return max(r["punten"] for r in trappen)
+
+
+def _label_dat_telt(pand: dict, cfg: dict) -> tuple[str, str]:
+    """
+    (label, reden): het energielabel als het meetelt, anders '' met de reden. Geen geregistreerd label is
+    onbekend: nader onderzoeken (Levrai, deel 6).
+    """
     el = cfg["bronnen"]["energielabel"]
     st = pand.get("energielabel_status") or (
         ("gevonden" if pand["energielabel"] else "geen") if "energielabel" in pand else "onbekend")
     if st == "onbekend":
-        return 0, "onbekend", "bron nodig: RVO EP-online"
+        return "", "bron nodig: RVO EP-online"
     label = pand.get("energielabel")
     if not el["telt_mee"]:
-        return 0, "onbekend", f"energielabel {label or 'geen'}; telt nog niet mee in de score"
+        return "", f"energielabel {label or 'geen'}; telt nog niet mee in de score"
     vanaf = telt_mee_vanaf(cfg)
     if vanaf and (pand.get("datapeildatum") or "")[:7] < vanaf:
-        return 0, "onbekend", f"energielabel {label or 'geen'}; telt mee vanaf {_maandnaam(vanaf)}"
+        return "", f"energielabel {label or 'geen'}; telt mee vanaf {_maandnaam(vanaf)}"
     if st == "geen" or not label:
-        return 0, "onbekend", "geen energielabel geregistreerd: nader onderzoeken"
-    slecht = {str(x).upper() for x in el["slechte_labels"]}
-    if label.upper() in slecht:
-        return punten, "geverifieerd", f"energielabel {label}"
-    return 0, "geverifieerd", f"energielabel {label}"
+        return "", "geen energielabel geregistreerd: nader onderzoeken"
+    return label.upper(), ""
+
+
+def _energielabel(pand: dict, cfg: dict) -> tuple[int, str, str]:
+    """(punten, zekerheid, detail) voor het energielabel."""
+    label, reden = _label_dat_telt(pand, cfg)
+    if not label:
+        return 0, "onbekend", reden
+    punten = next((r["punten"] for r in cfg["score"]["energielabel"] if label in r["labels"]), 0)
+    return punten, "geverifieerd", f"energielabel {label}"
+
+
+def _renovatie(pand: dict, cfg: dict) -> tuple[int, str, str]:
+    """
+    (punten, zekerheid, detail) voor de renovatiebehoefte. De onderhoudsstaat heeft geen bron; een slecht label in
+    een oud pand is alleen een aanwijzing en staat er zo ook bij (Levrai, deel 8: nooit als vaststaand feit).
+    """
+    r = cfg["score"]["renovatie"]
+    label, _ = _label_dat_telt(pand, cfg)
+    bj = pand["bouwjaar"]
+    if label in r["labels"] and 0 < bj < r["bouwjaar_voor"]:
+        return r["aanwijzing"], "indicatief", (f"aanwijzing: energielabel {label} en bouwjaar {bj} "
+                                               "(onderhoud niet bekeken)")
+    return 0, "onbekend", "geen aanwijzing; onderhoud niet bekeken"
+
+
+def _ontwikkeling(pand: dict, cfg: dict) -> tuple[int, str, str]:
+    """(punten, zekerheid, detail) voor splitsings- en transformatiepotentie: alleen wat de BAG laat zien."""
+    s = cfg["score"]["ontwikkeling"]
+    woon = _n(pand, "woon")
+    ander = [naam for groep, naam in (("winkel", "winkel"), ("kantoor", "kantoor"), ("bedrijf", "bedrijfsruimte"))
+             if _n(pand, groep)]
+    opp = bekende_oppervlakte(pand, cfg)
+    if woon and ander:
+        return s["punten"], "indicatief", f"wonen en {' en '.join(ander)} in één pand (indicatief)"
+    if not woon and leegstaand(pand):
+        return s["punten"], "indicatief", "leeg pand zonder woonfunctie: mogelijk om te zetten naar wonen (indicatief)"
+    if woon == 1 and pand["aantal_vbo"] == 1 and opp and opp > s["splitsen_boven"]:
+        return s["punten"], "indicatief", f"één woning van {_nl(opp)} m²: mogelijk te splitsen (indicatief)"
+    return 0, "onbekend", "geen aanwijzing in de BAG"
 
 
 def criteria(pand: dict, cfg: dict) -> list[dict]:
-    """De negen criteria van briefing v1.1 voor één pand, in de volgorde van de briefing."""
+    """De acht onderdelen van Levrai's leadscore voor één pand, in de volgorde van Levrai."""
     s = cfg["score"]
     bj = pand["bouwjaar"]
-    opp = pand["totale_oppervlakte"]
-    woon = _n(pand, "woon")
     regels = []
 
-    regels.append(_regel("woonfunctie", "Woonfunctie", s["woonfunctie"],
-                         s["woonfunctie"] if woon >= 1 else 0, "geverifieerd",
-                         f"{woon} woning{'' if woon == 1 else 'en'}" if woon else "geen woonfunctie"))
+    rang, max_loc = locatieprioriteit(pand, cfg), max(s["locatie"].values())
+    plaats = (pand.get("woonplaats") or "").replace("'s-Gravenhage", "Den Haag")
+    if not plaats:
+        regels.append(_regel("locatie", "Locatie en verkoopbaarheid", max_loc, 0, "onbekend", "woonplaats onbekend"))
+    else:
+        regels.append(_regel("locatie", "Locatie en verkoopbaarheid", max_loc, s["locatie"].get(rang, 0), "geverifieerd",
+                             {"hoogste": f"{plaats}: stad met de hoogste prioriteit",
+                              "secundair": f"{plaats}: secundaire stad"}.get(rang, f"{plaats}: buiten de steden van Levrai")))
 
-    statussen = set(pand.get("vbo_statussen", []))
-    leeg = pand.get("pandstatus") == "Pand buiten gebruik" or "Verblijfsobject buiten gebruik" in statussen
-    if leeg and s.get("leegstand_bag_telt", True):
-        regels.append(_regel("leegstand", "Bevestigde leegstand", s["leegstand"], s["leegstand"], "indicatief",
+    if leegstaand(pand) and s["leegstand_bag_telt"]:
+        regels.append(_regel("leegstand", "Leegstand", s["leegstand"], s["leegstand"], "indicatief",
                              "buiten gebruik volgens de BAG (indicatief)"))
     else:
-        regels.append(_regel("leegstand", "Bevestigde leegstand", s["leegstand"], 0, "onbekend",
+        regels.append(_regel("leegstand", "Leegstand", s["leegstand"], 0, "onbekend",
                              "leegstand niet bevestigd; de BAG toont geen feitelijke leegstand"))
 
-    p_el, z_el, d_el = _energielabel(pand, cfg)
-    labels = "/".join(str(x).upper() for x in cfg["bronnen"]["energielabel"]["slechte_labels"])
-    regels.append(_regel("energielabel", f"Energielabel {labels}", s["energielabel_slecht"], p_el, z_el, d_el))
+    regels.append(_regel("eigendom", EIGENDOM_LABEL, hoogste_punten(s["eigendom"]), 0, "onbekend",
+                         "bron nodig: Kadaster"))
+    regels.append(_regel("renovatie", "Renovatiebehoefte", s["renovatie"]["maximum"], *_renovatie(pand, cfg)))
+    regels.append(_regel("energielabel", "Energielabel", hoogste_punten(s["energielabel"]), *_energielabel(pand, cfg)))
 
-    max_bj = max(r["punten"] for r in s["bouwjaar"])
+    max_opp, opp = hoogste_punten(s["oppervlakte"]), bekende_oppervlakte(pand, cfg)
+    if opp is None:
+        regels.append(_regel("oppervlakte", "Gebruiksoppervlakte", max_opp, 0, "onbekend", "oppervlakte onbekend"))
+    else:
+        regels.append(_regel("oppervlakte", "Gebruiksoppervlakte", max_opp, _oppervlakte_punten(opp, cfg),
+                             "geverifieerd", f"{_nl(opp)} m²"))
+
+    max_bj = hoogste_punten(s["bouwjaar"])
     if bj > 0:
         regels.append(_regel("bouwjaar", "Bouwjaar", max_bj, _bouwjaar_punten(bj, cfg), "geverifieerd",
                              f"bouwjaar {bj}"))
     else:
         regels.append(_regel("bouwjaar", "Bouwjaar", max_bj, 0, "onbekend", "bouwjaar onbekend"))
 
-    regels.append(_regel("eigendom", f"Eigendom langer dan {s['eigendom_jaren']} jaar", s["eigendom_lang"], 0,
-                         "onbekend", "bron nodig: Kadaster"))
-
-    if opp > 0:
-        regels.append(_regel("oppervlakte", f"Gebruiksoppervlakte hooguit {s['oppervlakte_max']} m²",
-                             s["oppervlakte_klein"], s["oppervlakte_klein"] if opp <= s["oppervlakte_max"] else 0,
-                             "geverifieerd", f"{opp:,.0f} m²".replace(",", ".")))
-    else:
-        regels.append(_regel("oppervlakte", f"Gebruiksoppervlakte hooguit {s['oppervlakte_max']} m²",
-                             s["oppervlakte_klein"], 0, "onbekend", "oppervlakte onbekend"))
-
-    regels.append(_regel("renovatie", "Renovatiepotentie", s["renovatiepotentie"], 0, "onbekend",
-                         "nog niet beoordeeld"))
-    regels.append(_regel("splitsing", "Splitsings- of transformatiepotentie", s["splitsing_transformatie"], 0,
-                         "onbekend", "nog niet beoordeeld"))
-
-    courant = pand.get("courante_locatie")
-    if courant is None:
-        regels.append(_regel("locatie", "Courante vastgoedlocatie", s["courante_locatie"], 0, "onbekend",
-                             "gemeente onbekend"))
-    else:
-        regels.append(_regel("locatie", "Courante vastgoedlocatie", s["courante_locatie"],
-                             s["courante_locatie"] if courant else 0, "indicatief",
-                             "grote gemeente (CBS)" if courant else "buiten de grote gemeenten"))
+    regels.append(_regel("ontwikkeling", "Ontwikkelpotentie", s["ontwikkeling"]["punten"], *_ontwikkeling(pand, cfg)))
     return regels
 
 
@@ -490,16 +555,15 @@ def lead_kort(label: str) -> str:
 
 
 def verwerk_pand(pand: dict, cfg: dict, verrijking: dict, kort: str, datapeildatum: str,
-                 labels: energielabels.Labels | None = None, groot: set[str] | None = None) -> dict:
+                 labels: energielabels.Labels | None = None) -> dict:
     """Uitsluiten, categoriseren en scoren van één geaggregeerd pand (beide routes, VA-36)."""
     v = verrijking.get(pand["bag_pand_id"])
     if v:
         pand.update(v)  # energielabel/koopsom/kvk-velden voor scoring
-    if labels is not None:
+    pand["locatieprioriteit"] = locatieprioriteit(pand, cfg)
+    if labels is not None and pand["locatieprioriteit"]:   # buiten de steden van Levrai valt een pand toch af
         pand.update(labels.voor(pand["bag_pand_id"]))  # VA-58: label en registratiedatum van de snapshot
     pand["datapeildatum"] = datapeildatum  # vóór het scoren: telt_mee_vanaf kijkt naar de maand
-    if groot is not None and "gemeentecode" in pand:
-        pand["courante_locatie"] = pand["gemeentecode"] in groot  # VA-108 R4: alleen de landelijke route weet dit
     pand["uitsluitredenen"] = uitsluiten(pand, cfg)
     pand["uitgesloten"] = bool(pand["uitsluitredenen"])
     pand["categorieen"] = categoriseer(pand, cfg)
@@ -532,7 +596,6 @@ def stroom_panden(
     label: str,
     woonplaats_id: str | None = None,
     kort: str | None = None,
-    groot: set[str] | None = None,
 ):
     """
     Gescoorde panden uit SQLite-snapshots, één voor één (VA-36). Er staat nooit meer dan één
@@ -549,13 +612,13 @@ def stroom_panden(
     kort = kort or lead_kort(label)
     labels = labels_voor(gekozen, cfg)
     try:
-        yield from _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels, groot)
+        yield from _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels)
     finally:
         if labels:
             labels.sluit()
 
 
-def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels, groot=None):
+def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels):
     def per_snapshot(i: int, snap: snapshots.Snapshot):
         for vbos in snapshots.stroom_per_pand(snap, woonplaats_id=woonplaats_id):
             yield vbos[0]["pandidentificatie"], i, vbos
@@ -565,13 +628,13 @@ def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels, groot=None):
     # Gesorteerd op (pand-ID, snapshotnummer): gelijke panden komen achter elkaar, eerste snapshot eerst.
     for pand_id, i, rijen in heapq.merge(*stromen, key=lambda x: (x[0], x[1])):
         if pand_id != huidig and vbos:
-            yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels, groot)
+            yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels)
             vbos = []
         if pand_id != huidig:
             huidig, eerste_i = pand_id, i
         vbos.extend(rijen)
     if vbos:
-        yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels, groot)
+        yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels)
 
 
 def in_voorraad(pand: dict, cfg: dict) -> bool:
@@ -686,17 +749,27 @@ def controleer_drempels(cfg: dict) -> list[str]:
     elif isinstance(schaal, (int, float)) and not isinstance(schaal, bool) and score > schaal:
         fouten.append(f"drempels.score_min_voor_werklijst = {score} is hoger dan score.schaal_max = "
                       f"{schaal}: geen pand kan die score halen")
-    aandeel = drempels.get("werklijst_aandeel_overig")  # None = ontbreekt: wordt hieronder gemeld
-    if isinstance(aandeel, bool) or not isinstance(aandeel, (int, float)) or aandeel != aandeel \
-            or not 0 <= aandeel <= 1:
-        fouten.append(f"drempels.werklijst_aandeel_overig = {aandeel!r} is geen getal van 0 tot en met 1")
-    groot = drempels.get("aantal_grote_gemeenten")
-    if not _heel_getal(groot) or groot < 1:
-        fouten.append(f"drempels.aantal_grote_gemeenten = {groot!r} is geen heel getal van minstens 1")
+    lever = drempels.get("score_min_aanleveren")
+    if isinstance(lever, bool) or not isinstance(lever, (int, float)) or lever != lever:
+        fouten.append(f"drempels.score_min_aanleveren = {lever!r} is geen getal")
+    else:
+        if isinstance(schaal, (int, float)) and not isinstance(schaal, bool) and lever > schaal:
+            fouten.append(f"drempels.score_min_aanleveren = {lever} is hoger dan score.schaal_max = "
+                          f"{schaal}: geen pand kan die score halen")
+        if isinstance(score, (int, float)) and not isinstance(score, bool) and lever < score <= (schaal or score):
+            fouten.append(f"drempels.score_min_voor_werklijst = {score} is hoger dan drempels.score_min_aanleveren = "
+                          f"{lever}: dan vallen leads af die aangeleverd mogen worden")
+    locaties = cfg.get("locaties") or {}
+    for rang in LOCATIERANGEN:
+        lijst = locaties.get(rang)
+        if not isinstance(lijst, list) or not lijst or not all(
+                isinstance(l, dict) and isinstance(l.get("woonplaats"), str) and l["woonplaats"]
+                and isinstance(l.get("gemeentecode"), str) and re.fullmatch(r"\d{4}", l["gemeentecode"]) for l in lijst):
+            fouten.append(f"locaties.{rang} is geen lijst van {{woonplaats, gemeentecode}} (code: vier cijfers als tekst)")
     return fouten
 
 
-# Ja/nee-kolommen in de CSV's (VA-79): de CSV zegt 'ja'/'nee', zoals grote_gemeente; JSON houdt true/false.
+# Ja/nee-kolommen in de CSV's (VA-79): de CSV zegt 'ja'/'nee'; JSON houdt true/false.
 JANEE_KOLOMMEN = ("visuele_controle", "eerder_geselecteerd")
 _JANEE_TEKST = {"ja": True, "nee": False, "true": True, "false": False}
 

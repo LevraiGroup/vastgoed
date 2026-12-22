@@ -73,8 +73,8 @@ doelgebied:
 ## Gebruik
 
 Het doelgebied staat in `config.yaml`. Standaard is dat **heel Nederland**
-(`doelgebied.nederland: true`): de werklijst van 500 komt uit de landelijke BAG-GeoPackage, voor
-het grootste deel uit de grootste gemeenten volgens CBS (zie hieronder). Elke maand:
+(`doelgebied.nederland: true`): de werklijst van hoogstens 500 kandidaten komt uit de landelijke
+BAG-GeoPackage, en alleen uit de 21 steden van Levrai (`locaties` in `config.yaml`). Elke maand:
 
 ```bash
 pip install -r requirements.txt
@@ -315,27 +315,53 @@ maand altijd dezelfde lijst geeft en een andere maand op de grensscore andere pa
 Komen er minder dan `drempels.werklijst_min` panden in aanmerking, dan meldt
 `run_proef.py` hoeveel het er zijn en schrijft het bestand toch.
 
-### Leadscore 0–100 (Levrai-briefing v1.1, VA-108, sinds 2026-12-08)
+### Wat afvalt (Levrai, aangescherpte acquisitiecriteria, sinds 2026-12-22)
 
-`leadscore` = de som van de punten voor aangetoonde criteria, hooguit 100: woonfunctie 15,
-leegstand 20 (BAG "buiten gebruik", indicatief), energielabel D t/m G 10, bouwjaar (vóór 1945 10,
-1945–1969 8, 1970–1990 5), eigendom langer dan 15 jaar 10, gebruiksoppervlakte hooguit 300 m² 5,
-renovatiepotentie 10, splitsings- of transformatiepotentie 10, courante locatie 10 (een van de
-`aantal_grote_gemeenten`, indicatief). Onbekend levert 0 punten op en staat per pand in de
-score-opbouw en in de kolom `onbekende_criteria`; renovatie en splitsing hebben nog geen bron en
-zijn dus voor elk pand onbekend. Eigendom is onbekend tot er een Kadaster Koopsom-antwoord is bewaard
-(VA-111, `eigendom.py`): laatste verkoop meer dan 15 jaar geleden, of Koopsom zegt "geen verkoop bekend"
-(het register begint in 1993; Ayman 12-10: "Ja, +10"), geeft 10 punten, geverifieerd; een recentere
-verkoop 0, geverifieerd. De server telt dat op bij de score uit de CSV (`/api/top`, `/api/eigendom`).
+- Alles buiten de 21 steden: 10 met de hoogste prioriteit en 11 secundaire. De woonplaats telt, niet de
+  gemeente: een dorp in de gemeente Haarlem of Groningen valt dus af.
+- Panden zonder woonfunctie, tenzij ze volgens de BAG buiten gebruik zijn.
+- Panden boven 300 m² gebruiksoppervlakte (hele pand), en wat al afviel: gesloopt, niet gebouwd, uitsluitend
+  industrie, school, zorg enzovoort, en grote moderne complexen.
 
-De top 20 (VA-112, `top20.py`, `GET /api/top`) koopt voor elke lead die erin komt één keer vanzelf Kadaster
-Koopsom voor het hoofdadres (VA-114, `topverrijking.py`; Ayman 12-10: "20 per dag, plafond €80"): in een
-achtergronddraad, één tegelijk, door `betaald.py` heen, en het antwoord wordt bewaard zoals bij de knop. Is de
-week vol, dan wordt er tot maandag niets gekocht; een mislukte aankoop wordt hoogstens één keer per dag opnieuw
-geprobeerd. Per lead zegt `verrijkt` in `/api/top` of er een bewaard Koopsom-antwoord is. Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D),
-`klasse_actie`, `betrouwbaarheid` (de gewichten van de geverifieerde criteria, in procent) en
-`handmatige_controle` (A of A+ onder 50%). De werklijst neemt panden vanaf 40 punten (klasse C).
-Alles staat in `config.yaml` onder `score`, `klassen` en `betrouwbaarheid`.
+### Leadscore 0–100 (Levrai, aangescherpte acquisitiecriteria, sinds 2026-12-22)
+
+De acht onderdelen en hun maximum komen van Levrai. De punten per trap zijn onze vertaling: "zeer hoog" is het
+maximum, "hoog" ongeveer 75%, "middelhoog" ongeveer 50%, "laag" 0.
+
+| Onderdeel | Max. | Punten |
+|---|---|---|
+| Locatie en verkoopbaarheid | 25 | hoogste prioriteit 25, secundair 19 |
+| Leegstand | 20 | BAG "buiten gebruik" 20, een aanwijzing; anders onbekend |
+| Eigendomsduur | 15 | langer dan 30 jaar 15, 20–30 jaar 11, 15–20 jaar 8, korter 0; onbekend tot het Kadaster antwoordt |
+| Renovatiebehoefte | 15 | geen bron voor de onderhoudsstaat; label F of G én bouwjaar vóór 1970 is een aanwijzing: 11 |
+| Energielabel | 10 | F of G 10, D of E 8, beter 0; geen label is onbekend |
+| Gebruiksoppervlakte | 5 | tot en met 150 m² 5, tot en met 200 m² 4, tot en met 250 m² 3, tot en met 300 m² 0 |
+| Bouwjaar | 5 | vóór 1945 5, 1945–1969 4, 1970–1990 3, later 0 |
+| Ontwikkelpotentie | 5 | aanwijzing uit de BAG: wonen met winkel, kantoor of bedrijf, leeg zonder woonfunctie, of één woning boven 150 m² |
+
+Onbekend levert 0 punten op en staat per pand in de score-opbouw en in de kolom `onbekende_criteria`. Een aanwijzing
+heet overal "indicatief" of "aanwijzing", nooit een feit. Bronnen die Levrai noemt en die er nog niet zijn: WOZ,
+marktwaarden, straatbeeld of onderhoudsstaat, het monumentenregister, bevestigde leegstand en of een pand te koop staat.
+
+**Kandidaat en lead.** De werklijst bevat kandidaten vanaf `drempels.score_min_voor_werklijst` (55). Levrai krijgt
+alleen leads vanaf `drempels.score_min_aanleveren` (70). Zonder eigendomsduur haalt bijna geen pand de 70, dus:
+
+- De top 20 (VA-112, `top20.py`, `GET /api/top`) neemt de beste kandidaten op als "in onderzoek" en koopt voor elk één
+  keer vanzelf Kadaster Koopsom voor het hoofdadres (VA-114, `topverrijking.py`; Ayman 12-10: "20 per dag, plafond
+  €80"): in een achtergronddraad, één tegelijk, door `betaald.py` heen, en het antwoord wordt bewaard.
+- Vanaf 70 punten verschijnt de kandidaat als lead op de pagina. Eronder valt hij af, komt hij niet terug en is zijn
+  plaats voor de volgende, met hoogstens `werklijst.top_per_dag` nieuwe per dag. Het zoeken gaat dus elke dag door
+  tot er 20 leads staan; dat kost hoogstens 20 × €0,45 = €9,00 per dag.
+- Is de week vol, geeft het Kadaster een fout, of staat de sleutel niet op de server, dan zegt de pagina dat.
+- Een andere puntentelling (`score.formule`) begint de top opnieuw. Wat bewaard of verborgen is, blijft dat.
+
+De eigendomsduur komt uit `eigendom.py` (VA-111): de laatste verkoop, of "geen verkoop bekend" (het register begint
+in 1993, dus dan is het meer dan 30 jaar: 15 punten). De server telt dat op bij de score uit de CSV (`/api/top`,
+`/api/eigendom`).
+
+Naast de score: `klasse` (A+ 85+, A 70+, B 55+, C 40+, D), `klasse_actie`, `betrouwbaarheid` (de gewichten van de
+geverifieerde criteria, in procent) en `handmatige_controle` (A of A+ onder 50%). Alles staat in `config.yaml` onder
+`locaties`, `score`, `klassen` en `betrouwbaarheid`.
 
 Alle grenswaarden en scoregewichten staan ook in `config.yaml` en zijn configureerbaar,
 zoals de briefing vereist. Bestandsnamen en dashboard-titel volgen automatisch het
@@ -430,6 +456,9 @@ Tests en proefruns op een kopie kunnen een ander register aanwijzen met de omgev
 
 ## De 25 grootste gemeenten (CBS)
 
+De selectie gebruikt deze lijst sinds 2026-12-22 niet meer (die kijkt naar `locaties` in `config.yaml`); de
+gemeentenamen in de werklijst en op de kaart komen er nog uit.
+
 Welke gemeenten "de 25 grootste" zijn, staat in `referentie/gemeenten_cbs_<peiljaar>.csv`: alle
 gemeenten met hun inwonertal op 1 januari en hun rang, uit CBS-tabel `03759ned` ("Bevolking op 1
 januari en gemiddeld; geslacht, leeftijd en regio", open data). Naast het bestand staat
@@ -454,27 +483,27 @@ niets en meldt het waarom.
 |---|---|
 | Verblijfsobjecten ingelezen | 61.993 |
 | Unieke BAG-panden | 24.008 |
-| Uitgesloten | 1.314 |
-| **Binnen categorie A-E** | **2.346** |
+| Uitgesloten (sinds 2026-12-22; daarvoor 1.314) | 4.090 |
+| **Binnen categorie A-E** (daarvoor 2.346) | **975** |
 | Werklijst (score ≥ 8, het model van vóór VA-108) | 1.655 |
-| Werklijst (v1.1-score ≥ 40, zonder energielabels, sinds VA-108) | 2 |
+| Werklijst (score ≥ 55, zonder energielabels en Kadaster, sinds 2026-12-22) | 0 |
 
 ### Technische voorraad per categorie
 
 | Cat. | Aantal | Omschrijving |
 |---|---|---|
-| A | 348 | Winkel + wonen |
-| B | 322 | Bedrijf/kantoor + wonen |
-| C | 1.322 | Klein wooncomplex (3-15 woningen) |
-| D | 562 | Groot oud pand (<1940, 1-2 eenheden) |
-| E | 360 | Afwijkende combinatie |
+| A | 196 | Winkel + wonen |
+| B | 118 | Bedrijf/kantoor + wonen |
+| C | 532 | Klein wooncomplex (3-15 woningen) |
+| D | 216 | Groot oud pand (<1940, 1-2 eenheden) |
+| E | 11 | Afwijkende combinatie |
 
 Een pand kan in meerdere categorieën vallen; de kolom `categorieen` toont alle.
 
-1.655 panden boven de werklijstdrempel biedt ruim voldoende voorraad voor meerdere
-maanden à 200-500 leads, vóórdat Den Haag en Rotterdam worden toegevoegd.
+Deze tabel is de Delftse proef zonder energielabels; daarmee haalt een pand hooguit 40 punten. Met labels
+(de landelijke route) komt Delft wel op de werklijst.
 
-## Scoring: bewuste afwijking van de briefing
+## Scoring: bewuste afwijking van de eerste briefing (vervallen sinds VA-108)
 
 De briefing kent +5 voor "winkel + wonen" en +4 voor "bedrijf/kantoor + wonen".
 Letterlijk toegepast stapelen deze: een winkelpand met woningen én één bergingsobject
@@ -573,7 +602,7 @@ Twee stappen, beide met `ep_online.py`, en een map die een instelling is
 
 **Geparkeerd in [TOEKOMSTVERBETERINGEN.md](TOEKOMSTVERBETERINGEN.md):** leegstand via KVK
 (koppeling getest en werkend, wacht op productiesleutel) en verkoophistorie via Kadaster
-Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt niet mee in de score). Sinds VA-108 is de leadscore zelf een 0–100-score (`schaal_max` 100).
+Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt sinds VA-111 mee als eigendomsduur). Sinds VA-108 is de leadscore zelf een 0–100-score (`schaal_max` 100).
 
 Het **dedup-register** (briefing sectie 7 stap 4) is gebouwd: zie "Dedup-register" hierboven.
 Verder nog te bouwen: de maandelijkse mutatiedetectie. Het veld `laatst_beoordeeld` staat al

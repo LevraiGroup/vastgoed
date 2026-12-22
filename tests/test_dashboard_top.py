@@ -2,7 +2,7 @@
 VA-113: de top 20 (VA-112, GET /api/top) als eigen blok bovenaan de werklijst. Bewaar of Verberg haalt een lead er
 meteen uit; na het opslaan vraagt het blok de top opnieuw en staat de volgende erin. Zijn de leads van vandaag op,
 dan zegt het blok dat, zonder de grootte van de werklijst (VA-102). Een lead met verrijkt === false (VA-114) zegt
-"Nog niet verrijkt". In de top tellen de cijfers van de server, ook de regel 'Eigendom langer dan 15 jaar' (VA-111).
+"Nog niet verrijkt". In de top tellen de cijfers van de server, ook de regel 'Eigendomsduur' (VA-111).
 
 Wat het blok toont (topStand) en de score-opbouw met een item van de server (opbouwHTML) worden hier echt
 gedraaid, in Node. Zonder Node slaan alleen die tests over; de bronpinnen blijven. Het gedrag in een browser
@@ -209,6 +209,27 @@ class Stand(unittest.TestCase):
         self.assertEqual(self.stand(self.a(1, 0), behandeld=["0000000000000001"])["melding"], "op.leeg")
         self.assertEqual(self.stand(self.a(0, 5))["melding"], "leeg")   # geen kandidaten meer, niet de dag
 
+    def test_kandidaten_in_onderzoek(self):
+        # Levrai deel 7: alleen leads vanaf 70. Wat er nog onder zit, staat niet in beeld; de melding zegt het.
+        def a(n, onderzoek, wacht="", nog=0):
+            return {**self.a(n, nog), "in_onderzoek": onderzoek, "onderzoek_wacht": wacht, "aanleveren": 70}
+        s = self.stand(a(3, 17))
+        self.assertEqual((s["melding"], s["n"], s["drempel"], s["bezig"]), ("onderzoek", 17, 70, True))
+        for wacht in ("week", "morgen", "uit"):
+            with self.subTest(wacht=wacht):
+                s = self.stand(a(0, 20, wacht))
+                self.assertEqual((s["melding"], s["bezig"]), (f"onderzoek.{wacht}", False))   # stil: niet blijven vragen
+        s = self.stand(a(20, 0))
+        self.assertEqual((s["melding"], s["bezig"]), ("", False))
+
+    def test_elke_melding_heeft_een_tekst(self):
+        js = top_js()
+        for m in ("op", "op.leeg", "leeg", "onderzoek", "onderzoek.week", "onderzoek.morgen", "onderzoek.uit"):
+            self.assertIn(m, bd.TOP_TEKST)
+        self.assertIn("{n}", bd.TOP_TEKST["onderzoek"])
+        self.assertIn("{drempel}", bd.TOP_TEKST["zin"])
+        self.assertIn("setTimeout(", js)   # zolang het onderzoek loopt, vraagt de pagina de stand opnieuw
+
     def test_vreemde_antwoorden(self):
         self.assertIsNone(self.stand(None))
         self.assertIsNone(self.stand({"fout": "geen opslag"}))
@@ -229,8 +250,8 @@ class Opbouw(unittest.TestCase):
 
     def maak(self, r, hc=True):
         js = T[T.index("const CRIT = PAYLOAD.criteria || [];"):T.index('const lb=document.getElementById("leads");')]
-        crit = [["Courante vastgoedlocatie", 10, "behaald", "G25"],
-                [eigendom.label(self.S), self.S["eigendom_lang"], "inactief", "bron nodig: Kadaster"]]
+        crit = [["Locatie en verkoopbaarheid", 25, "behaald", "Amsterdam"],
+                [eigendom.LABEL, eigendom.maximum(self.S), "inactief", "bron nodig: Kadaster"]]
         d = {"ob": [0, 1], "raw": 70, "kl": "A", "bt": 40, "hc": hc}
         uit = draai(js, "opbouwHTML(inv_d, inv_r)", {"PAYLOAD": {"criteria": crit}, "BUDGET": 100, "inv_d": d, "inv_r": r})
         regels = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", x)).strip() for x in re.findall(r"<li.*?</li>", uit, re.S)]
@@ -241,30 +262,30 @@ class Opbouw(unittest.TestCase):
         """Wat /api/top meestuurt: eigendom.regel() en eigendom.pas_toe() op een lead van de werklijst-CSV."""
         cfg = load_config()
         r = eigendom.regel(verkocht, date(2026, 12, 10), self.S)
-        lead = {"leadscore": 70, "klasse": "A", "betrouwbaarheid": "40", "onbekende_criteria": eigendom.label(self.S)}
+        lead = {"leadscore": 70, "klasse": "A", "betrouwbaarheid": "40", "onbekende_criteria": eigendom.LABEL}
         return {**eigendom.pas_toe(lead, r, cfg), "eigendom": r}
 
     def test_zonder_server_zoals_de_werklijst(self):
         regels, voet, _ = self.maak(None)
-        self.assertIn("onbekend · 0 van 10", regels[1])
+        self.assertIn("onbekend · 0 van 15", regels[1])
         self.assertTrue(voet.startswith("Leadscore 70/100, klasse A · betrouwbaarheid 40% · handmatige controle."), voet)
 
-    def test_lang_niet_verkocht_plus_tien(self):
+    def test_lang_niet_verkocht_de_trap_van_de_server(self):
         r = self.server(date(2001, 3, 4))
-        self.assertEqual((r["leadscore"], r["klasse"], r["betrouwbaarheid"]), (80, "A", 50))
+        self.assertEqual((r["leadscore"], r["klasse"], r["betrouwbaarheid"]), (81, "A", 55))
         regels, voet, uit = self.maak(r)
-        self.assertEqual(regels[1], "✓ Eigendom langer dan 15 jaar laatst verkocht 2001-03-04 (Kadaster) +10")
+        self.assertEqual(regels[1], "✓ Eigendomsduur laatst verkocht 2001-03-04 (Kadaster) +11")
         self.assertIn('<li class="ok">', uit)
         # De cijfers van de server; 'handmatige controle' niet meer uit de werklijst, want de betrouwbaarheid is anders.
-        self.assertTrue(voet.startswith("Leadscore 80/100, klasse A · betrouwbaarheid 50%."), voet)
-        self.assertIn("80 van 100 punten · klasse A", uit)
+        self.assertTrue(voet.startswith("Leadscore 81/100, klasse A · betrouwbaarheid 55%."), voet)
+        self.assertIn("81 van 100 punten · klasse A", uit)
 
     def test_kort_geleden_verkocht_nul(self):
         r = self.server(date(2020, 5, 5))
         regels, voet, _ = self.maak(r)
-        self.assertEqual(regels[1], "✕ Eigendom langer dan 15 jaar laatst verkocht 2020-05-05 (Kadaster) 0")
+        self.assertEqual(regels[1], "✕ Eigendomsduur laatst verkocht 2020-05-05 (Kadaster) 0")
         # 0 punten, maar geverifieerd: de betrouwbaarheid stijgt (pas_toe), dus de vlag van de werklijst geldt niet meer.
-        self.assertTrue(voet.startswith("Leadscore 70/100, klasse A · betrouwbaarheid 50%."), voet)
+        self.assertTrue(voet.startswith("Leadscore 70/100, klasse A · betrouwbaarheid 55%."), voet)
 
     def test_vlag_van_de_server_wint(self):
         r = dict(self.server(date(2001, 3, 4)), handmatige_controle=True)
@@ -273,11 +294,11 @@ class Opbouw(unittest.TestCase):
     def test_lege_waarden_van_de_csv(self):
         # Een lead zonder verrijking: de CSV-waarden als tekst, betrouwbaarheid mag leeg zijn.
         regels, voet, _ = self.maak({"leadscore": 70, "klasse": "A", "betrouwbaarheid": "", "eigendom": None})
-        self.assertIn("onbekend · 0 van 10", regels[1])
+        self.assertIn("onbekend · 0 van 15", regels[1])
         self.assertTrue(voet.startswith("Leadscore 70/100, klasse A · betrouwbaarheid 40% · handmatige controle."), voet)
 
     def test_tekst_van_de_server_wordt_niet_als_html_gelezen(self):
-        r = {"leadscore": 70, "eigendom": {"label": eigendom.label(self.S), "status": "niet", "punten": 10,
+        r = {"leadscore": 70, "eigendom": {"label": eigendom.LABEL, "status": "niet", "punten": 10,
                                            "detail": "<img src=x onerror=alert(1)>"}}
         _, _, uit = self.maak(r)
         self.assertNotIn("<img", uit)
@@ -286,7 +307,7 @@ class Opbouw(unittest.TestCase):
     def test_label_is_dat_van_de_pagina(self):
         # De regel wordt op label gevonden: het label van eigendom.py staat zo in de criteria van de gebouwde pagina.
         p = payload_uit((HIER.parent / "design" / "index.html").read_text(encoding="utf-8"))
-        self.assertIn(eigendom.label(self.S), [c[0] for c in p["criteria"]])
+        self.assertIn(eigendom.LABEL, [c[0] for c in p["criteria"]])
 
 
 if __name__ == "__main__":

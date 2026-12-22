@@ -15,8 +15,7 @@ import build_dashboard as bd  # noqa: E402
 
 DELFT_PANDEN = bd.DATA / "panden_delft.json"
 NL_PANDEN = bd.DATA / "panden_nederland.json"
-LANDELIJK = {"gemeentecode": "0503", "gemeente": "Delft", "grote_gemeente": "nee",  # VA-37 crit. 2
-             "courante_locatie": False}  # VA-108: alleen de landelijke route kent de gemeente
+LANDELIJK = {"gemeentecode": "0503", "gemeente": "Delft"}  # VA-37 crit. 2
 MET_LABEL = {"energielabel": "F", "energielabel_registratiedatum": "2021-03-04"}  # VA-58, alleen als het aan staat
 VERBODEN = re.compile(r"\b(None|null|undefined|NaN|nan|True|False|true|false)\b|^\[\]$|^\{\}$")
 
@@ -35,8 +34,8 @@ def pand(**extra):
          "leadscore": 11, "score100": 42, "score_opbouw": [],
          "klasse": "D", "klasse_actie": "Lage prioriteit", "betrouwbaarheid": 40, "handmatige_controle": False, "selectiereden": "3 adressen",
          "bron": "PDOK BAG WFS v2_0", "datapeildatum": "2026-08-04", "visuele_controle": False,
-         "beoordeling": "", "eerder_geselecteerd": False, "laatst_beoordeeld": ""}
-    p.update(LANDELIJK)  # een landelijk record: de 34 velden van Delft plus de drie van VA-37
+         "beoordeling": "", "eerder_geselecteerd": False, "laatst_beoordeeld": "", "locatieprioriteit": "hoogste"}
+    p.update(LANDELIJK)  # een landelijk record: de velden van Delft plus de twee van VA-37
     p.update(extra)
     return p
 
@@ -83,49 +82,48 @@ class ElkVeld(unittest.TestCase):
 
     def test_energielabel_rijen(self):
         # VA-58 crit. 5: het label en de registratiedatum staan onder een Nederlands label.
-        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(**MET_LABEL), 25)["rijen"]}
+        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(**MET_LABEL))["rijen"]}
         self.assertEqual(rij["Energielabel (EP-online)"], "F")
         self.assertEqual(rij["Registratiedatum energielabel"], bd.nl_datum("2021-03-04"))
         rij = {r["k"]: r["v"] for r in bd.pand_detail(
-            pand(energielabel=None, energielabel_registratiedatum=None), 25)["rijen"]}
+            pand(energielabel=None, energielabel_registratiedatum=None))["rijen"]}
         self.assertEqual((rij["Energielabel (EP-online)"], rij["Registratiedatum energielabel"]), ("geen", "geen"))
         # Signaal uit: het record heeft de velden niet, en dan is er geen rij (geen 'onbekend').
-        labels = [r["k"] for r in bd.pand_detail(pand(), 25)["rijen"]]
+        labels = [r["k"] for r in bd.pand_detail(pand())["rijen"]]
         self.assertNotIn("Energielabel (EP-online)", labels)
 
     def test_elke_rij_heeft_label_en_waarde(self):
-        det = bd.pand_detail(pand(**MET_LABEL), 25)
+        det = bd.pand_detail(pand(**MET_LABEL))
         labels = [r["k"] for r in det["rijen"]]
         self.assertEqual(len(labels), len(bd.PAND_VELDEN) - 1)  # score-opbouw toont de pagina apart
         self.assertEqual(len(labels), len(set(labels)))
         rij = {r["k"]: r["v"] for r in det["rijen"]}
-        self.assertEqual((rij["Gemeente"], rij["Gemeentecode"], rij["In de 25 grootste gemeenten"]),
-                         ("Delft", "0503", "nee"))
+        self.assertEqual((rij["Gemeente"], rij["Gemeentecode"], rij["Locatieprioriteit"]),
+                         ("Delft", "0503", "hoogste"))
         # Direct na Woonplaats (Lumi, VA-39 sectie 3).
         labels = [r["k"] for r in det["rijen"]]
         i = labels.index("Woonplaats")
-        self.assertEqual(labels[i + 1:i + 4], ["Gemeente", "Gemeentecode", "In de 25 grootste gemeenten"])
+        self.assertEqual(labels[i + 1:i + 4], ["Gemeente", "Gemeentecode", "Locatieprioriteit"])
 
     def test_gemeente_ingekort_zoals_op_de_kaart(self):
-        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(gemeente="Utrecht (gemeente)"), 25)["rijen"]}
+        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(gemeente="Utrecht (gemeente)"))["rijen"]}
         self.assertEqual(rij["Gemeente"], "Utrecht")
-        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(gemeente=None), 25)["rijen"]}
+        rij = {r["k"]: r["v"] for r in bd.pand_detail(pand(gemeente=None))["rijen"]}
         self.assertEqual(rij["Gemeente"], "onbekend")
 
     def test_delfts_record_zonder_landelijke_rijen(self):
         # Geen drie keer 'onbekend' bij een Delfts pand: die velden heeft het record niet.
-        labels = [r["k"] for r in bd.pand_detail(delfts(**MET_LABEL), 25)["rijen"]]
+        labels = [r["k"] for r in bd.pand_detail(delfts(**MET_LABEL))["rijen"]]
         self.assertEqual(len(labels), len(bd.PAND_VELDEN) - 1 - len(LANDELIJK))
         self.assertNotIn("Gemeente", labels)
 
     def echte_leads(self, payload, records):
         velden = {v for v, _, _ in bd.PAND_VELDEN}
-        groot = (payload["kantoor"].get("selectie") or {}).get("aantal_groot")
         for lead in payload["leads"]:
             record = records[lead["id"]]
             self.assertLessEqual(set(record), velden, lead["id"])
             det = uitgevouwen(lead, payload)
-            self.assertEqual(det, bd.pand_detail(record, groot if groot is not None else 25), lead["id"])
+            self.assertEqual(det, bd.pand_detail(record), lead["id"])
             # De score-opbouw uit PAYLOAD.criteria is regel voor regel die van het record.
             self.assertEqual([payload["criteria"][i] for i in lead["ob"]],
                              [[it["label"], it["punten"], it["status"], it["detail"]] for it in record["score_opbouw"]])

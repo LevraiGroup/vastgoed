@@ -22,7 +22,6 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
-import cbs_gemeenten
 import kaart_nl
 import nederland
 import snapshots
@@ -260,9 +259,11 @@ def kantoor_landelijk(bron: list[dict] | None, totalen: dict | None, aantal_lead
                      "werklijst_max": drempels.get("werklijst_max"),
                      "categorieen": t.get("categorieen"),
                      "geschikt": t.get("geschikt"),
-                     "werklijst_groot": t.get("werklijst_25"),
-                     "werklijst_elders": t.get("werklijst_overig"),
-                     "aantal_groot": t.get("aantal_grote_gemeenten"),
+                     "werklijst_hoogste": t.get("werklijst_hoogste"),
+                     "werklijst_secundair": t.get("werklijst_secundair"),
+                     "steden_hoogste": t.get("steden_hoogste"),
+                     "steden_secundair": t.get("steden_secundair"),
+                     "aanleveren": t.get("aanleveren"),
                      "landelijk": True},
         # Landelijk: de panden A-E met een gekoppeld energielabel (nederland.py); None in een oudere run.
         "verrijking": {"panden": t.get("a_e"), "actief": actieve_bronnen(cfg), "verrijkt": t.get("verrijkt")},
@@ -368,10 +369,12 @@ def _selectie(s: str, d: dict, g: str) -> tuple[str, str, str]:
               f"{nl_getal(d.get('panden'))} panden in {g} vallen er {nl_getal(d.get('a_e'))} in A–E; {geschikt} "
               f"halen score {dr} of hoger.")
     if landelijk:
-        uitleg += (f" Daaruit komen de {w} hoogst scorende op de werklijst: {nl_getal(d.get('werklijst_groot'))} "
-                   f"uit de {nl_getal(d.get('aantal_groot'))} gemeenten met de meeste inwoners (CBS) en "
-                   f"{nl_getal(d.get('werklijst_elders'))} elders in {g}. Bij gelijke score beslist een loting "
-                   "die de hele maand gelijk blijft.")
+        uitleg += (f" Daaruit komen de {w} hoogst scorende als kandidaat op de werklijst: "
+                   f"{nl_getal(d.get('werklijst_hoogste'))} in de {nl_getal(d.get('steden_hoogste'))} steden met de "
+                   f"hoogste prioriteit en {nl_getal(d.get('werklijst_secundair'))} in de "
+                   f"{nl_getal(d.get('steden_secundair'))} secundaire steden. Bij gelijke score beslist een loting die "
+                   f"de hele maand gelijk blijft. Een kandidaat is pas een lead bij {nl_getal(d.get('aanleveren'))} "
+                   "punten of meer; daarvoor telt meestal de eigendomsduur van het Kadaster mee.")
     if s == "werkt":
         zin = (f"Selectie heeft {nl_getal(d.get('a_e'))} panden in categorie A–E gescoord. {geschikt} halen "
                f"score {dr} of hoger; de {w} beste staan op de werklijst." if landelijk else
@@ -489,7 +492,7 @@ PAND_VELDEN = [  # (veld, label, soort)
     # Alleen landelijke records (VA-37 crit. 2); labels van Lumi (kopij VA-39, sectie 3).
     ("gemeente", "Gemeente", "gemeente"),
     ("gemeentecode", "Gemeentecode", "tekst"),
-    ("grote_gemeente", "In de {aantal} grootste gemeenten", "tekst"),  # 'ja'/'nee' in de data
+    ("locatieprioriteit", "Locatieprioriteit", "tekst"),  # 'hoogste' of 'secundair' (config.yaml, locaties)
     ("postcode", "Postcode", "tekst"),
     ("huisnummer", "Huisnummer", "tekst"),
     ("huisletter", "Huisletter", "geen_tekst"),
@@ -515,7 +518,6 @@ PAND_VELDEN = [  # (veld, label, soort)
     ("klasse_actie", "Actie", "tekst"),
     ("betrouwbaarheid", "Betrouwbaarheid (%)", "getal"),
     ("handmatige_controle", "Handmatige controle", "janee"),
-    ("courante_locatie", "Courante locatie (grote gemeente)", "janee"),
     ("score_opbouw", "Score-opbouw", "opbouw"),
     ("selectiereden", "Selectiereden", "tekst"),
     ("uitgesloten", "Uitgesloten", "janee"),
@@ -533,7 +535,7 @@ PAND_VELDEN = [  # (veld, label, soort)
     ("energielabel_registratiedatum", "Registratiedatum energielabel", "geen_datum"),
 ]
 # Velden die een Delfts record niet heeft: daar geen rij, in plaats van drie keer 'onbekend'.
-ALLEEN_LANDELIJK = {"gemeente", "gemeentecode", "grote_gemeente", "courante_locatie"}
+ALLEEN_LANDELIJK = {"gemeente", "gemeentecode"}
 # Velden die een record alleen heeft als het energielabel aan staat (VA-58): zonder geen rij.
 ALLEEN_MET_ENERGIELABEL = {"energielabel", "energielabel_registratiedatum"}
 ALLEEN_ALS_AANWEZIG = ALLEEN_LANDELIJK | ALLEEN_MET_ENERGIELABEL
@@ -656,9 +658,9 @@ def pand_locatie(p: dict) -> dict | None:
             **{k: s.replace("{b}", plek["b"]).replace("{ll}", plek["ll"]) for k, s in PLEK_SJABLOON.items()}}
 
 
-def detail_labels(aantal_groot: int | None = None) -> list[str]:
-    """De labels van DETAIL_VELDEN, met het aantal grote gemeenten uit de data of config.yaml."""
-    return [label.replace("{aantal}", nl_getal(aantal_groot)) for _, label, _ in DETAIL_VELDEN]
+def detail_labels() -> list[str]:
+    """De labels van DETAIL_VELDEN."""
+    return [label for _, label, _ in DETAIL_VELDEN]
 
 
 def pand_waarden(p: dict) -> list:
@@ -667,9 +669,9 @@ def pand_waarden(p: dict) -> list:
             for veld, _, soort in DETAIL_VELDEN]
 
 
-def pand_detail(p: dict, aantal_groot: int | None = None) -> dict:
+def pand_detail(p: dict) -> dict:
     """Alles voor de detailweergave van één pand: elk veld als Nederlandse tekst, plus locatie."""
-    rijen = [{"k": k, "v": v} for k, v in zip(detail_labels(aantal_groot), pand_waarden(p)) if v is not None]
+    rijen = [{"k": k, "v": v} for k, v in zip(detail_labels(), pand_waarden(p)) if v is not None]
     return {"titel": p.get("hoofdadres") or LEEG, "rijen": rijen, "locatie": pand_locatie(p)}
 
 
@@ -723,9 +725,9 @@ def kaartregel(p: dict, landelijk: bool) -> str:
 # Korte tags voor de kwalificatie-signalen die de gebruiker belangrijk vindt.
 # 'kind' stuurt de kleur: leeg = opvallend (amber), rest = groen.
 QUAL_TAG = {
-    "leeg": ("🏚 leegstaand", "leeg"),
+    "leeg": ("🏚 buiten gebruik (BAG)", "leeg"),   # een aanwijzing voor leegstand, geen bevestiging
     "bouw": ("🔧 in verbouwing", "bouw"),
-    "label": ("⚡ slechte staat", "ok"),
+    "label": ("⚡ {d}", "ok"),   # alleen het label zelf: het zegt niets over de staat van onderhoud
 }
 
 
@@ -734,13 +736,13 @@ def signalen(p: dict) -> list[dict]:
     st = set(p.get("vbo_statussen") or [])
     uit = []
     if p.get("pandstatus") == "Pand buiten gebruik" or "Verblijfsobject buiten gebruik" in st:
-        uit.append(("leeg", "buiten gebruik — leegstaand"))
+        uit.append(("leeg", "buiten gebruik volgens de BAG; leegstand niet bevestigd"))
     if p.get("pandstatus") == "Verbouwing pand" or "Verbouwing verblijfsobject" in st:
         uit.append(("bouw", "in verbouwing"))
     for it in p.get("score_opbouw") or []:
         if it.get("sleutel") == "energielabel" and it.get("behaald"):
             uit.append(("label", it["detail"]))
-    return [{"t": QUAL_TAG[k][0], "k": QUAL_TAG[k][1], "d": d} for k, d in uit]
+    return [{"t": QUAL_TAG[k][0].replace("{d}", d), "k": QUAL_TAG[k][1], "d": d} for k, d in uit]
 
 
 def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list], list]:
@@ -782,7 +784,7 @@ def maak_leads(top: list[dict], landelijk: bool) -> tuple[list[dict], list[list]
         }
         if landelijk:
             lead["g"] = gemeente_naam(p.get("gemeente"))  # waarop het gemeentefilter kiest
-            lead["gg"] = 1 if p.get(nederland.IN_GROOT) == "ja" else 0  # filter Gebied (VA-68 crit. 3)
+            lead["gg"] = 1 if p.get(nederland.PRIORITEIT) == "hoogste" else 0  # filter Gebied (VA-68 crit. 3)
         # VA-90 bewaart per pand ook zijn pandcategorie en datapeildatum. Meestal is dat de eerste
         # categorie en de peildatum van de hele lijst (PAYLOAD.bewaar.dp); alleen een afwijking gaat mee.
         if p.get("pandcategorie") and p["pandcategorie"] != (p["categorieen"] or [None])[0]:
@@ -1239,15 +1241,23 @@ def met_planning(payload: dict, cfg: dict, vandaag: date | None = None) -> dict:
 # --------------------------------------------------------------- de top 20 bovenaan de werklijst (VA-113)
 # Ayman 12-10: "20 leads bovenaan, en pas weg 1 wanneer het wel/niet bewaard of verbegd word". De server houdt de
 # top bij (top20.py, GET /api/top, VA-112); de pagina toont hem als eigen blok boven de rest van de werklijst.
-# {n} is 'grootte' (titel) of 'per_dag' (op) uit het antwoord van de server; nooit de grootte van de werklijst
+# {n} is 'grootte' (titel), 'per_dag' (op) of 'in_onderzoek' uit het antwoord van de server, {drempel} is 'aanleveren';
+# nooit de grootte van de werklijst
 # (VA-102). Kopij: Ada 12-10; Lumi mag bijschaven.
 TOP_TEKST = {
     "titel": "Top {n}",
-    "zin": "Begin hier: de best scorende leads die nog niet bewaard of verborgen zijn. Druk bij een lead op Bewaar "
-           "of Verberg, dan schuift de volgende door.",
-    "op": "De {n} leads van vandaag zijn op. Morgen schuiven er weer nieuwe door.",
-    "op.leeg": "Je hebt alle leads van vandaag bewaard of verborgen. Morgen staan hier weer nieuwe.",
+    "zin": "Alleen leads met {drempel} punten of meer. Druk bij een lead op Bewaar of Verberg, dan komt er plaats voor "
+           "een volgende.",
+    "op": "Vandaag zijn er {n} panden onderzocht. Morgen volgen de volgende.",
+    "op.leeg": "Er staan nu geen leads klaar. Morgen onderzoekt het systeem de volgende panden.",
     "leeg": "Er staan nu geen leads klaar die nog niet bewaard of verborgen zijn.",
+    # Nog geen lead: zonder eigendomsduur onder de aanlevergrens (Levrai, aangescherpte criteria, deel 7).
+    "onderzoek": "Nog {n} in onderzoek: het Kadaster wordt gevraagd hoe lang het pand al dezelfde eigenaar heeft. "
+                 "Wie daarmee op {drempel} punten of hoger komt, verschijnt hier.",
+    "onderzoek.week": "Nog {n} in onderzoek. Het weekbudget voor het Kadaster is op; volgende week gaat het verder.",
+    "onderzoek.morgen": "Nog {n} in onderzoek. Het Kadaster geeft nu geen antwoord; morgen proberen we het opnieuw.",
+    "onderzoek.uit": "Nog {n} in onderzoek, maar opzoeken bij het Kadaster staat niet aan. Zonder eigendomsduur komen "
+                     "ze niet op {drempel} punten.",
     "verrijkt.niet": "Nog niet verrijkt",
     "verrijkt.niet.tip": "De Kadastergegevens van dit pand zijn nog niet opgehaald.",
     "buiten": "Staat niet meer op de werklijst van deze maand.",
@@ -1363,8 +1373,8 @@ FILTER_TEKST = {
     "label": "Gemeente",
     "alle": "Alle gemeenten ({n})",
     "optie": "{gemeente} ({aantal})",
-    "groep.groot": "De {aantal_groot} grootste gemeenten",
-    "groep.elders": "Elders in Nederland",
+    "groep.hoogste": "Hoogste prioriteit",
+    "groep.secundair": "Secundaire steden",
 }
 # De zinnen van het filterpaneel. Hoeveel panden een combinatie geeft, weet Python niet vooraf:
 # het script vult alleen {n} (en {aantal} bij een gemeente) in, met nl(), en kiest de vorm voor
@@ -1390,8 +1400,8 @@ LIJST_TEKST = {
             "een filter, of wis ze allemaal.",
 }
 # Signaal: (waarde in het adres, sig.k van de kaart, label). Gefilterd op de sleutel, nooit op de tekst.
-SIGNALEN = [("leeg", "leeg", "Leegstaand"), ("verbouwing", "bouw", "In verbouwing")]
-GEBIEDEN = ("groot", "elders")  # waarde in het adres; label uit FILTER_TEKST['groep.*']
+SIGNALEN = [("leeg", "leeg", "Buiten gebruik (BAG)"), ("verbouwing", "bouw", "In verbouwing")]
+GEBIEDEN = ("hoogste", "secundair")  # waarde in het adres; label uit FILTER_TEKST['groep.*']
 
 # De getalfilters (VA-69) en het sorteren (VA-70), Lumi's kopij uit design/filters.html. Grenzen tellen
 # mee. Een jaartal gaat nooit door de puntopmaak: 1939, niet 1.939 ('jaar': het script laat het onbewerkt),
@@ -1475,26 +1485,25 @@ def _alfabet(naam: str) -> str:
     return naam.lstrip("'").casefold()
 
 
-def gemeente_filter(werklijst: list[dict], aantal_groot: int | None) -> dict:
+def gemeente_filter(werklijst: list[dict]) -> dict:
     """
-    De keuzes van de filters: per groep (de grote gemeenten, de rest) elke gemeente op de lijst met
+    De keuzes van de filters: per groep (hoogste prioriteit, secundair) elke gemeente op de lijst met
     hoeveel panden, de twee gebieden en de teksten voor het script. De tellingen hier gelden voor de
     hele lijst; zodra een ander filter aan staat, telt het script opnieuw (VA-68 crit. 6).
     """
     n = len(werklijst)
-    tellen: dict[tuple[str, bool], int] = {}
+    tellen: dict[tuple[str, str], int] = {}
     for p in werklijst:
-        sleutel = (gemeente_naam(p.get("gemeente")), p.get(nederland.IN_GROOT) == "ja")
+        sleutel = (gemeente_naam(p.get("gemeente")), p.get(nederland.PRIORITEIT))
         tellen[sleutel] = tellen.get(sleutel, 0) + 1
-    gebied = {"groot": FILTER_TEKST["groep.groot"].format(aantal_groot=nl_getal(aantal_groot)),
-              "elders": FILTER_TEKST["groep.elders"]}
+    gebied = {w: FILTER_TEKST["groep." + w] for w in GEBIEDEN}
     groepen = []
-    for groot, label in ((True, gebied["groot"]), (False, gebied["elders"])):
-        namen = sorted((g for g, gr in tellen if gr == groot), key=_alfabet)
+    for rang, label in gebied.items():
+        namen = sorted((g for g, r in tellen if r == rang), key=_alfabet)
         if not namen:
             continue
-        opties = [{"naam": g, "aantal": tellen[(g, groot)],
-                   "tekst": FILTER_TEKST["optie"].format(gemeente=g, aantal=nl_getal(tellen[(g, groot)]))}
+        opties = [{"naam": g, "aantal": tellen[(g, rang)],
+                   "tekst": FILTER_TEKST["optie"].format(gemeente=g, aantal=nl_getal(tellen[(g, rang)]))}
                   for g in namen]
         groepen.append({"label": label, "opties": opties})
     return {"label": FILTER_TEKST["label"], "alle": FILTER_TEKST["alle"].format(n=nl_getal(n)),
@@ -1680,10 +1689,9 @@ def bouw_payload_gebied(cfg: dict) -> dict:
                           "tip": escape(bron_regels([b])[0])})
 
     leads, criteria, waarden = maak_leads(top, landelijk=False)
-    aantal_groot = (cfg.get("drempels") or {}).get("aantal_grote_gemeenten")
     budget = cfg["score"].get("schaal_max", 26)
     return {"kpi": kpi, "cats": cats, "facts": facts, "leads": leads,
-            "velden": detail_labels(aantal_groot), "criteria": criteria, "waarden": waarden, "plek": PLEK_SJABLOON,
+            "velden": detail_labels(), "criteria": criteria, "waarden": waarden, "plek": PLEK_SJABLOON,
             "filter": None, "kaartfoto": kaartfoto_tekst(), "bewaar": bewaar_blok(top),
             "budget": budget, "gebied": label, "koppen": koppen(label, drempel, len(leads)),
             "pagina": pagina("proefresultaat", f"Levrai · Pandenselectie Dashboard — {label}",
@@ -1726,7 +1734,6 @@ def bouw_payload_landelijk(cfg: dict) -> dict:
         bron, bron_reden = lees_bron(pad)
     t = (gelezen or {}).get("totalen") or {}
     lijst = (gelezen or {}).get("werklijst") or []
-    groot = t.get("aantal_grote_gemeenten")
     drempel = t.get("drempel")
     ophaal = nl_datum(bron[0].get("ophaaldatum")) if bron else None
 
@@ -1741,8 +1748,8 @@ def bouw_payload_landelijk(cfg: dict) -> dict:
         {"v": tal("panden"), "l": "Unieke BAG-panden", "h": tal("uitgesloten") + " uitgesloten",
          "c": "var(--s3)"},
         {"v": tal("a_e"), "l": "Binnen categorie A–E", "h": "de mastervoorraad", "c": "var(--s2)"},
-        {"v": tal("geschikt"), "l": f"Geschikt · score ≥ {nl_getal(drempel)}",
-         "h": f"{tal('geschikt_25')} in de {nl_getal(groot)} grootste gemeenten · {tal('geschikt_overig')} elders",
+        {"v": tal("geschikt"), "l": f"Kandidaten · score ≥ {nl_getal(drempel)}",
+         "h": f"{tal('geschikt_hoogste')} in steden met de hoogste prioriteit · {tal('geschikt_secundair')} secundair",
          "c": "var(--s5)"},
     ]
     per_cat = t.get("categorieen") or {}
@@ -1751,8 +1758,8 @@ def bouw_payload_landelijk(cfg: dict) -> dict:
 
     # Ayman 11-17: "500 klinkt weinig". Werklijst in cijfers noemt het totaal niet meer, net als de band.
     facts = [
-        {"k": f"Uit de {nl_getal(groot)} grootste gemeenten", "val": tal("werklijst_25")},
-        {"k": f"Elders in {label}", "val": tal("werklijst_overig")},
+        {"k": "In steden met de hoogste prioriteit", "val": tal("werklijst_hoogste")},
+        {"k": "In secundaire steden", "val": tal("werklijst_secundair")},
         *lijst_feiten(lijst),
         {"k": "Doelgebied", "val": label},
     ]
@@ -1763,17 +1770,17 @@ def bouw_payload_landelijk(cfg: dict) -> dict:
                       "tip": escape(f"Heel {label}: BAG-GeoPackage van PDOK, stand {ophaal}")})
 
     leads, criteria, waarden = maak_leads(lijst, landelijk=True)
-    n_groot = sum(1 for p in lijst if p.get(nederland.IN_GROOT) == "ja")
+    n_hoogste = sum(1 for p in lijst if p.get(nederland.PRIORITEIT) == "hoogste")
     n = len(leads)
     return {"kpi": kpi, "cats": cats, "facts": facts, "leads": leads,
-            "velden": detail_labels((cfg.get("drempels") or {}).get("aantal_grote_gemeenten")),
+            "velden": detail_labels(),
             "criteria": criteria, "waarden": waarden, "plek": PLEK_SJABLOON,
-            "filter": {**gemeente_filter(lijst, groot), **bereik_filter(leads)} if lijst else None,
+            "filter": {**gemeente_filter(lijst), **bereik_filter(leads)} if lijst else None,
             "kaartfoto": kaartfoto_tekst(), "bewaar": bewaar_blok(lijst),
             "budget": cfg["score"].get("schaal_max", 26), "gebied": label,
             "koppen": koppen(label, drempel, n if gelezen is not None else None,
-                             {"maand": maand_voluit(t.get("maand")), "n_groot": nl_getal(n_groot),
-                              "n_rest": nl_getal(n - n_groot), "aantal": nl_getal(groot),
+                             {"maand": maand_voluit(t.get("maand")), "n_hoogste": nl_getal(n_hoogste),
+                              "n_secundair": nl_getal(n - n_hoogste), "aanleveren": nl_getal(t.get("aanleveren")),
                               "n_ae": tal("a_e")}),
             "pagina": pagina("werklijst", f"Levrai · Pandenselectie — {label}", "Werklijst in cijfers",
                              "De werklijst van deze maand, verdeeld over het land",
@@ -1782,9 +1789,9 @@ def bouw_payload_landelijk(cfg: dict) -> dict:
             "peildatum": peildatum(bron), "peildatum_tip": peildatum_tip(bron, bron_reden),
             "kantoor": kantoor_landelijk(bron, t if gelezen is not None else None,
                                          n if gelezen is not None else None, cfg),
-            # VA-85: de landkaart boven het kantoor; de 25 grootste uit het CBS-bestand van VA-65.
-            "kaart": (landkaart(lijst, t, bron, cbs_gemeenten.grootste(groot), lees_kaart())
-                      if gelezen is not None and groot else None)}
+            # VA-85: de landkaart boven het kantoor, met de steden van Levrai (config.yaml, locaties).
+            "kaart": (landkaart(lijst, t, bron, nederland.steden(cfg), lees_kaart())
+                      if gelezen is not None else None)}
 
 
 # --------------------------------------------------------------- menu en koppen (VA-63, VA-64)
@@ -1822,17 +1829,17 @@ KOP_TEKST_LANDELIJK = {
     "voorraad.zin": "Hoeveel van de {n_ae} panden in elke categorie A–E vallen, en wat de {n} panden op de "
                     "werklijst van deze maand kenmerkt.",
     "werklijst.titel": "Werklijst {maand}",
-    "werklijst.zin": "De {n} hoogst scorende panden van {gebied}, klaar voor je visuele controle. Open een "
-                     "pand voor alle gegevens.",
+    "werklijst.zin": "De {n} hoogst scorende kandidaten in de steden van Levrai. Een kandidaat is pas een lead bij "
+                     "{aanleveren} punten of meer. Open een pand voor alle gegevens.",
     # Lumi, VA-70: "· gesorteerd op score-index" vervalt; het sorteerveld zegt het nu zelf.
-    "werklijst.meta": "{n} panden · {n_groot} uit de {aantal} grootste gemeenten · {n_rest} elders",
+    "werklijst.meta": "{n} kandidaten · {n_hoogste} in steden met de hoogste prioriteit · {n_secundair} secundair",
 }
 
 
 def koppen(gebied: str, drempel: int | None, n: int | None, landelijk: dict | None = None) -> dict:
     """
     De titel, de uitlegregel en de meta boven elk deel; onbekend blijft 'onbekend'.
-    landelijk: {'maand', 'n_groot', 'n_rest', 'aantal', 'n_ae'} als tekst, voor de werklijst van Nederland.
+    landelijk: {'maand', 'n_hoogste', 'n_secundair', 'aanleveren', 'n_ae'} als tekst, voor de werklijst van Nederland.
     """
     waarden = {"gebied": gebied, "drempel": nl_getal(drempel), "n": nl_getal(n), **(landelijk or {})}
     tekst = KOP_TEKST_LANDELIJK if landelijk is not None else KOP_TEKST
@@ -1926,13 +1933,13 @@ KAART_TEKST = {
     "legenda.ring": "score ≥ {drempel}",
     "legenda.wl": "op je werklijst",
     "aria": "Selectie op de BAG van {datum}: {vbo} verblijfsobjecten, {panden} panden, {a_e} in categorie A "
-            "tot en met E, {geschikt} met score {drempel} of hoger, {werklijst} op je werklijst: {n_groot} uit de "
-            "{aantal} grootste gemeenten en {n_rest} elders. {grootste}.",
+            "tot en met E, {geschikt} met score {drempel} of hoger, {werklijst} op je werklijst: "
+            "{n_hoogste} in steden met de hoogste prioriteit en {n_secundair} in secundaire steden. {grootste}.",
     # Ayman: "500 on werklijst dont sound like a lot ... replace that with just stating werklijst". De band noemt
     # het aantal niet; het vijfde glazen cijfer en de kern heten alleen "Werklijst". De schermlezertekst ('aria')
     # houdt het echte aantal, want die vertelt wat er is.
     "trap.werklijst.naam": "Werklijst",
-    "kern.tip": "Je werklijst: {n_groot} uit de {aantal} grootste gemeenten, {n_rest} elders",
+    "kern.tip": "Je werklijst: {n_hoogste} in steden met de hoogste prioriteit, {n_secundair} in secundaire steden",
     "kern.label": "Werklijst",
     "gemeente.tip": "{naam} · {n} {panden} op je werklijst",
     "cat.tip": "Categorie {k} · {naam} · {n} panden",   # Lumi, concept B
@@ -1973,17 +1980,17 @@ def kaart_bron(kaart: dict | None) -> str:
     return f"{b['titel']} ({b['dienst']}, lagen {', '.join(b['lagen'])}), {b['licentie']}, opgehaald {b['opgehaald']}"
 
 
-def landkaart(lijst: list[dict], t: dict, bron: list[dict] | None, grote: list[dict],
+def landkaart(lijst: list[dict], t: dict, bron: list[dict] | None, steden: list[dict],
               kaart: dict | None) -> dict:
     """
-    PAYLOAD.kaart: het land, de grootste gemeenten, één stip per werklijstpand (afgerond op
+    PAYLOAD.kaart: het land, de steden van Levrai, één stip per werklijstpand (afgerond op
     ongeveer 1 km) en alle teksten. 'pt' is plat, vier getallen per pand: breedte, lengte, kleur
-    (0-4 = categorie A-E, +5 = ring voor score ≥ drempel) en gemeente (index in 'gm', -1 = elders).
+    (0-4 = categorie A-E, 5 = geen categorie; +6 = ring voor score ≥ drempel) en stad (index in 'gm', -1 = elders).
     """
     drempel = t.get("drempel")
-    codes = {g["gemeentecode"]: i for i, g in enumerate(grote)}
+    codes = {g["gemeentecode"]: i for i, g in enumerate(steden)}
     punten = (kaart or {}).get("gemeenten") or {}
-    tellen = [0] * len(grote)
+    tellen = [0] * len(steden)
     pt = []
     for p in lijst:
         i = codes.get(p.get("gemeentecode"), -1)
@@ -1993,11 +2000,12 @@ def landkaart(lijst: list[dict], t: dict, bron: list[dict] | None, grote: list[d
         if plek is None:
             continue  # geen bruikbare x,y: geen stip, wel geteld
         breedte, lengte = (float(v) for v in plek["ll"].split(","))
-        kleur = "ABCDE".index(p["pandcategorie"]) + (5 if drempel is not None and p["leadscore"] >= drempel else 0)
+        cat = p.get("pandcategorie")
+        kleur = ("ABCDE".index(cat) if cat else 5) + (6 if drempel is not None and p["leadscore"] >= drempel else 0)
         pt += _kort(breedte, lengte) + [kleur, i]
     gm = []
-    for g, n in zip(grote, tellen):
-        naam = gemeente_naam(g["gemeente"])
+    for g, n in zip(steden, tellen):
+        naam = gemeente_naam(g["woonplaats"])
         plek = punten.get(g["gemeentecode"])
         gm.append({"ll": _kort(*plek) if plek else None, "n": n, "naam": naam, "v": nl_getal(n), "lab": 0,
                    "tip": KAART_TEKST["gemeente.tip"].format(naam=naam, n=nl_getal(n),
@@ -2006,8 +2014,8 @@ def landkaart(lijst: list[dict], t: dict, bron: list[dict] | None, grote: list[d
     for g in grootste:
         g["lab"] = 1
     trap = {k: nl_getal(t.get(k)) for k in TRAP}
-    woorden = {**trap, "drempel": nl_getal(drempel), "n_groot": nl_getal(t.get("werklijst_25")),
-               "n_rest": nl_getal(t.get("werklijst_overig")), "aantal": nl_getal(len(grote)),
+    woorden = {**trap, "drempel": nl_getal(drempel), "n_hoogste": nl_getal(t.get("werklijst_hoogste")),
+               "n_secundair": nl_getal(t.get("werklijst_secundair")),
                "datum": nl_datum_voluit(bron[0].get("ophaaldatum")) if bron else nl_datum_voluit(None),
                "grootste": ", ".join(f"{g['naam']} {g['v']}" for g in grootste)}
     tekst = {k: v.format(**woorden) for k, v in KAART_TEKST.items()
@@ -3241,9 +3249,9 @@ const PAYLOAD = __PAYLOAD__;
     // De 500 werklijstpanden: gloed, stip en een ring voor score ≥ drempel.
     S = []; x.globalCompositeOperation = "lighter";
     for (let i = 0; i < K.pt.length; i += 4) {
-      const p = pr([K.pt[i], K.pt[i + 1]]), c = K.pt[i + 2], s = {x: p[0], y: p[1], c: kl.s[c % 5], g: K.pt[i + 3]};
+      const p = pr([K.pt[i], K.pt[i + 1]]), c = K.pt[i + 2], s = {x: p[0], y: p[1], c: kl.s[c % 6] || kl.t2, g: K.pt[i + 3]};   // zonder categorie: neutraal
       S.push(s); blob(x, s.c, s.x, s.y, 6, .4); rond(x, s.c, s.x, s.y, 1.5, 1);
-      if (c >= 5) cirkel(x, s.c, s.x, s.y, 3.2, .45, .8);
+      if (c >= 6) cirkel(x, s.c, s.x, s.y, 3.2, .45, .8);
     }
     x.globalCompositeOperation = "source-over";
     for (const g of G) if (g) { x.setLineDash(g.n ? [] : [2, 2]); cirkel(x, "#ffffff", g.x, g.y, g.r + 1.5, g.n ? .6 : .35, 1); x.setLineDash([]); }
@@ -3393,7 +3401,7 @@ if(PAYLOAD.bron===null){
 const CRIT = PAYLOAD.criteria || [];
 const opbouw = d => (d.ob || []).map(i => { const [label, punten, status, detail] = CRIT[i]; return {label, punten, status, detail}; });
 // r (VA-113): het item van dit pand uit /api/top, of niets. Dan telt wat de server rekende: zijn leadscore, klasse
-// en betrouwbaarheid, en de regel 'Eigendom langer dan 15 jaar' uit een bewaard Kadaster-antwoord (VA-111). De
+// en betrouwbaarheid, en de regel 'Eigendomsduur' uit een bewaard Kadaster-antwoord (VA-111). De
 // pagina rekent zelf niets na; zonder r staat er wat de werklijst van deze maand zegt. 'Handmatige controle' komt
 // van de server als die het meestuurt; anders alleen uit de werklijst zolang klasse en betrouwbaarheid gelijk zijn.
 function opbouwHTML(d, r){
@@ -4334,13 +4342,16 @@ const BWP = (() => {
 const KAARTEN = new Map();   // per pand-ID zijn kaart, gedeeld door de top 20 en de werklijst
 const kaartVan = d => { if (!KAARTEN.has(d.id)) KAARTEN.set(d.id, kaart(d)); return KAARTEN.get(d.id); };
 // Wat het blok toont, los van de pagina (in Node getest, tests/test_dashboard_top.py). a: het antwoord van
-// /api/top; van(id): "bewaard", "verborgen" of "" in deze pagina. melding: "", "op", "op.leeg" of "leeg".
+// /api/top; van(id): "bewaard", "verborgen" of "" in deze pagina. melding: "", "op", "op.leeg", "leeg" of
+// "onderzoek" (met ".week", ".morgen" of ".uit" als het opzoeken stilligt); n is het getal in die melding.
 function topStand(a, van) {
   if (!a || !Array.isArray(a.top)) return null;
   const top = a.top.filter(r => r && /^[0-9]{16}$/.test(String(r.id)) && !van(String(r.id)));
   const grootte = Number(a.grootte) || 0, perDag = Number(a.per_dag) || 0;
   const op = a.nog_vandaag === 0 && top.length < grootte;   // vandaag komt er niemand meer bij
-  return {top, grootte, perDag, melding: op ? (top.length ? "op" : "op.leeg") : top.length ? "" : "leeg"};
+  const zoekt = Number(a.in_onderzoek) || 0, wacht = ["week", "morgen", "uit"].includes(a.onderzoek_wacht) ? "." + a.onderzoek_wacht : "";
+  const melding = zoekt ? "onderzoek" + wacht : op ? (top.length ? "op" : "op.leeg") : top.length ? "" : "leeg";
+  return {top, grootte, perDag, melding, n: zoekt || perDag, drempel: Number(a.aanleveren) || 0, bezig: zoekt > 0 && !wacht};
 }
 const TOP = (() => {
   const T = (PAYLOAD.top || {}).tekst || {}, blok = document.getElementById("top20"), $ = id => document.getElementById(id);
@@ -4390,8 +4401,9 @@ const TOP = (() => {
     stand = nu;
     const lijst = $("topLeads"), m = $("topMelding"), oud = ids;
     blok.querySelector("h3").textContent = (T.titel || "").replace("{n}", () => nl(stand.grootte));
-    blok.querySelector(".top-zin").textContent = T.zin || "";
-    m.hidden = !stand.melding; m.textContent = stand.melding ? (T[stand.melding] || "").replace("{n}", () => nl(stand.perDag)) : "";
+    const vul = t => (t || "").replace("{n}", () => nl(stand.n)).replace("{drempel}", () => nl(stand.drempel));
+    blok.querySelector(".top-zin").textContent = vul(T.zin);
+    m.hidden = !stand.melding; m.textContent = stand.melding ? vul(T[stand.melding]) : "";
     ids = new Set(stand.top.map(r => String(r.id)));
     oud.forEach(id => { if (ids.has(id)) return; const k = KAARTEN.get(id), d = PER.get(id);
       if (k) { if (d) kleed(k, d, null); if (k.parentNode === lijst) k.remove(); } });
@@ -4406,12 +4418,19 @@ const TOP = (() => {
     for (const el of [$("wlRest"), $("secmeta"), blok.closest(".deel") && blok.closest(".deel").querySelector(".kop-zin")]) if (el) el.hidden = true;
     if (oud.size !== ids.size || [...ids].some(id => !oud.has(id))) luisteraars.forEach(f => f());   // de werklijst hertekent
   }
+  // Zolang er panden in onderzoek zijn, komt er elke paar seconden een antwoord van het Kadaster bij: dan vraagt het
+  // blok de top opnieuw, hoogstens 60 keer per bezoek, en nooit in een verborgen tabblad.
+  let wekker = 0, over = 60;
+  function straks() {
+    clearTimeout(wekker);
+    if (stand && stand.bezig && over > 0) wekker = setTimeout(() => { if (document.hidden) return; over--; haal(); }, 5000);
+  }
   function haal() {
     if (!blok || typeof fetch !== "function") return;
     const n = ++vraag;   // alleen het laatste antwoord telt
     fetch("/api/top", {credentials: "same-origin", cache: "no-store"})
       .then(r => r.ok ? r.json() : null)
-      .then(j => { if (n === vraag && j && Array.isArray(j.top)) { antwoord = j; teken(); } })
+      .then(j => { if (n === vraag && j && Array.isArray(j.top)) { antwoord = j; teken(); straks(); } })
       .catch(() => {});
   }
   BW.opAlles(teken);   // Bewaar of Verberg: meteen uit het blok
@@ -4482,7 +4501,7 @@ const TOP = (() => {
   const leeg = $(".wl-leeg"), toon = $(".wl-toon"), opties = [...wl.querySelectorAll(".wl-optie")];
   const SIG = {leeg: "leeg", verbouwing: "bouw"};   // adreswaarde -> sig.k op de kaart
   const HEEFT = {cat: (d, w) => d.cat.includes(w), sig: (d, w) => d.sig.some(s => s.k === SIG[w]),
-                 geb: (d, w) => d.gg === (w === "groot" ? 1 : 0)};
+                 geb: (d, w) => d.gg === (w === "hoogste" ? 1 : 0)};
   const LIJST = [["cat", "categorie"], ["sig", "signaal"], ["geb", "gebied"]];   // groep, adresparameter
   const KEUZES = Object.fromEntries(LIJST.map(([g]) => [g, opties.filter(o => o.dataset.groep === g).map(o => o.dataset.waarde)]));
   const GEMEENTEN = [...kies.options].map(o => o.value).filter(Boolean);
@@ -6078,13 +6097,13 @@ BREIN_TEKST = {
     "loting.naam": "Rangorde en loting",
     "loting.sub": "hoogste score eerst, bij gelijke score de loting van {maand}",
     "verdeling.naam": "Verdeling",
-    "verdeling.getal": "{n_groot} + {n_rest}",
-    "verdeling.groot": "uit de {aantal} grootste gemeenten",
-    "verdeling.rest": "elders",
-    "verdeling.sr": "{n_groot} uit de {aantal} grootste gemeenten en {n_rest} elders",
+    "verdeling.getal": "{n_hoogste} + {n_secundair}",
+    "verdeling.hoogste": "hoogste prioriteit",
+    "verdeling.secundair": "secundair",
+    "verdeling.sr": "{n_hoogste} in steden met de hoogste prioriteit en {n_secundair} in secundaire steden",
     "werklijst.naam": "Werklijst",
     "werklijst.sr": " — {werklijst} panden",
-    "werklijst.sub": "{maand}, klaar voor je visuele controle",
+    "werklijst.sub": "de beste kandidaten van {maand}",
     # VA-99: de regels
     "regel.vbo": "Het systeem leest de hele BAG in, het openbare register van het Kadaster met elk gebouw en elk "
                  "adres in Nederland, uit het bestand van PDOK van {datum}. Een verblijfsobject is één woning, "
@@ -6115,6 +6134,8 @@ BREIN_TEKST = {
     "grenzen": "Grenzen tellen mee.",
     "uit.kop": "Wat altijd afvalt",
     "uit.intro": "Sommige panden doen nooit mee:",
+    "uit.locatie": "panden buiten de {steden} steden van Levrai; ook de dorpen in dezelfde gemeente vallen af;",
+    "uit.woon": "panden zonder woonfunctie, tenzij ze volgens de BAG buiten gebruik zijn;",
     "uit.status": "panden met de BAG-status {statussen};",
     "uit.opp": "panden groter dan {opp_groter_dan} m²;",
     "uit.doel": "panden die alleen een of meer van deze gebruiksdoelen hebben: {doelen};",
@@ -6123,24 +6144,32 @@ BREIN_TEKST = {
     "uit.leegstand": "Leegstand sluit niet uit. Een pand dat volgens de BAG buiten gebruik is, krijgt juist "
                      "{leegstand} punten (zie Score). Ontbrekende gegevens sluiten ook niet uit.",
     "uit.aantal": "{uitgesloten} panden vallen hierdoor af.",
-    "regel.score": "Elk pand krijgt punten volgens de formule van Levrai (briefing v1.1), samen hooguit 100. Wat "
-                   "onbekend is, levert nog geen punten op, maar staat wel bij het pand.",
-    "score.woonfunctie": "Woonfunctie",
+    "regel.score": "Elk pand krijgt punten volgens de aangescherpte criteria van Levrai, samen hooguit 100. Wat "
+                   "onbekend is, levert nog geen punten op, maar staat wel bij het pand. Een aanwijzing staat er als "
+                   "aanwijzing bij, nooit als feit.",
+    "score.locatie": "Locatie en verkoopbaarheid",
+    "score.locatie.noot": "Stad met de hoogste prioriteit {loc_hoogste}, secundaire stad {loc_secundair}.",
     "score.leegstand": "Leegstand",
     "score.leegstand.noot": "Nu: buiten gebruik volgens de BAG. Dat is een aanwijzing, geen bevestiging.",
-    "score.energielabel": "Energielabel {labels}",
-    "score.energielabel.noot": "Geen geregistreerd label is onbekend: nader onderzoeken.",
-    "score.bouwjaar": "Bouwjaar: {bouwjaren}",
-    "score.eigendom": "Eigendom langer dan {jaren} jaar",
-    "score.oppervlakte": "Gebruiksoppervlakte hooguit {opp} m²",
-    "score.renovatie": "Renovatiepotentie",
-    "score.splitsing": "Splitsings- of transformatiepotentie",
-    "score.locatie": "Courante locatie: een van de {aantal} gemeenten met de meeste inwoners (CBS)",
-    "score.onbekend.noot": "Nog geen bron: telt nu als onbekend.",
+    "score.eigendom": "Eigendomsduur",
+    "score.eigendom.noot": "{eigendom}; korter 0. Komt per kandidaat uit het Kadaster; tot die tijd onbekend.",
+    "score.renovatie": "Renovatiebehoefte",
+    "score.renovatie.noot": "De staat van onderhoud heeft nog geen bron. Energielabel {ren_labels} samen met een bouwjaar "
+                            "vóór {ren_bouwjaar} geldt als aanwijzing en geeft {ren_punten}.",
+    "score.energielabel": "Energielabel",
+    "score.energielabel.noot": "{labels}; beter 0. Geen geregistreerd label is onbekend: nader onderzoeken.",
+    "score.oppervlakte": "Gebruiksoppervlakte",
+    "score.oppervlakte.noot": "{opp}; groter 0.",
+    "score.bouwjaar": "Bouwjaar",
+    "score.bouwjaar.noot": "{bouwjaren}; later 0.",
+    "score.ontwikkeling": "Ontwikkelpotentie",
+    "score.ontwikkeling.noot": "Aanwijzing uit de BAG: wonen samen met een winkel, kantoor of bedrijf, een leeg pand "
+                               "zonder woonfunctie, of één woning van meer dan {splitsen} m².",
     "score.uit": "uit",
     "score.uit.noot": "Staat uit: telt nu niet mee.",
     "score.klassen": "Klassen",
-    "score.drempel": "Een pand komt in aanmerking voor de werklijst bij {drempel} punten of meer.",
+    "score.drempel": "Een pand is kandidaat voor de werklijst bij {drempel} punten of meer, en een lead bij "
+                     "{aanleveren} punten of meer. Meestal beslist de eigendomsduur van het Kadaster daarover.",
     "score.betrouwbaarheid": "Naast de score staat de betrouwbaarheid: het deel van de 100 punten waarvan de gegevens "
                              "zijn geverifieerd. Een A of A+ met minder dan {onder}% betrouwbaarheid krijgt "
                              "‘handmatige controle’.",
@@ -6150,24 +6179,21 @@ BREIN_TEKST = {
                     "die voor de hele maand vastligt: wie de werklijst van {maand} opnieuw maakt, krijgt precies "
                     "dezelfde volgorde. Elke maand heeft zijn eigen loting, en waar een pand in het land staat, telt "
                     "daarin niet mee.",
-    # Nova, uitspraak Q1 (VA-99 crit. 4): geen zin noemt het totaal van de werklijst; de plaatsen staan als de twee
-    # delen. Lumi's opening "De werklijst heeft plaats voor {werklijst_max} panden" is daarom herschreven (Ada).
-    "regel.verdeling": "Op de werklijst zijn {plaatsen_groot} plaatsen voor panden in de {aantal} gemeenten met de "
-                       "meeste inwoners (CBS) en {plaatsen_rest} voor panden daarbuiten. Elk deel neemt de hoogste "
-                       "scores van heel Nederland. Heeft een deel te weinig geschikte panden, dan vult het andere "
-                       "deel aan.",
-    "regel.werklijst": "Wat overblijft, is je werklijst van {maand}: de hoogst scorende panden die je nog niet kreeg, "
-                       "klaar voor je visuele controle op de kaart, de luchtfoto en Street View.",
+    # Nova, uitspraak Q1 (VA-99 crit. 4): geen zin noemt het totaal van de werklijst.
+    "regel.verdeling": "Er is geen vast deel per stad: de hoogste score gaat voor. De voorrang zit in de punten voor de "
+                       "locatie. Hoogste prioriteit, {loc_hoogste} punten: {hoogste}. Secundair, {loc_secundair} punten: "
+                       "{secundair}.",
+    "regel.werklijst": "Wat overblijft, is je werklijst van {maand}: de hoogst scorende kandidaten die je nog niet "
+                       "kreeg. Daarvan worden er per dag hooguit {per_dag} bij het Kadaster opgezocht. Wie op "
+                       "{aanleveren} punten of hoger komt, staat als lead in de top, klaar voor je visuele controle "
+                       "op de kaart, de luchtfoto en Street View.",
     "regel.werklijst.gebied": "Wat overblijft, is je werklijst van {maand}: de hoogst scorende panden van {gebied} "
                               "die je nog niet kreeg, klaar voor je visuele controle op de kaart, de luchtfoto en "
                               "Street View.",
 }
-# De criteria van briefing v1.1 in de volgorde van de briefing (VA-108); punten uit config.yaml 'score'.
-BREIN_SIGNALEN = (("woonfunctie", "woonfunctie"), ("leegstand", "leegstand"), ("energielabel", "energielabel_slecht"),
-                  ("bouwjaar", None), ("eigendom", "eigendom_lang"), ("oppervlakte", "oppervlakte_klein"),
-                  ("renovatie", "renovatiepotentie"), ("splitsing", "splitsing_transformatie"),
-                  ("locatie", "courante_locatie"))
-BREIN_ONBEKEND = ("eigendom", "renovatie", "splitsing")
+# De acht onderdelen van Levrai's leadscore in de volgorde van Levrai (aangescherpte criteria, deel 7); punten uit
+# config.yaml 'score'. Elk heeft in BREIN_TEKST een naam en een noot met zijn trappen.
+BREIN_SIGNALEN = ("locatie", "leegstand", "eigendom", "renovatie", "energielabel", "oppervlakte", "bouwjaar", "ontwikkeling")
 CATEGORIE_SLEUTEL = {"A": "A_winkel_wonen", "B": "B_bedrijf_kantoor_wonen", "C": "C_klein_wooncomplex",
                      "D": "D_groot_oud_pand", "E": "E_afwijkend"}
 MIN = "−"   # het minteken van Lumi, geen streepje
@@ -6191,6 +6217,11 @@ def _waarde(sleutel: str, v):
 def _m2(tekst: str) -> str:
     """'150–1.000 m²' breekt niet tussen getal en eenheid."""
     return tekst.replace(" m²", NBSP + "m²")
+
+
+def _trappen(trappen: list[dict], tekst) -> str:
+    """'langer dan 30 jaar 15, langer dan 20 jaar 11': per trap wat `tekst` ervan maakt, met de punten erachter."""
+    return ", ".join(f"{tekst(r)} {nl_getal(r['punten'])}" for r in trappen)
 
 
 def _punten(w: int) -> str:
@@ -6263,7 +6294,9 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
             w["functiegroepen_min"] = nl_getal(SCORE_GRENZEN["functiegroepen_min"])
         cat_items.append(f"<li><b>{escape(c)} · {escape(CATEGORIE_NAAM[c])}.</b> "
                          f"{escape(_m2(T['cat.' + c].format(**w)))}</li>")
-    uit = [T["uit.status"].format(statussen=_of([f"‘{s}’" for s in cfg_u["status_uitsluiten"]])),
+    uit = [T["uit.locatie"].format(steden=nl_getal(len(nederland.steden(cfg)))),
+           T["uit.woon"],
+           T["uit.status"].format(statussen=_of([f"‘{s}’" for s in cfg_u["status_uitsluiten"]])),
            _m2(T["uit.opp"].format(opp_groter_dan=nl_getal(cfg_u["opp_groter_dan"]))),
            T["uit.doel"].format(doelen=_of(cfg_u["enkel_gebruiksdoel_uitsluiten"])),
            T["uit.complex"].format(modern_complex_vbo_min=nl_getal(cfg_u["modern_complex_vbo_min"]),
@@ -6276,39 +6309,45 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
         regel += p(T["uit.aantal"].format(uitgesloten=nl_getal(t["uitgesloten"])))
     stappen.append(stap("a_e", T["a_e.naam"], nl_getal(a_e), sub, regel))
 
-    # 4 score ≥ drempel (VA-108: de formule van briefing v1.1)
+    # 4 score ≥ drempel (Levrai, aangescherpte criteria, deel 7)
     el = (cfg.get("bronnen") or {}).get("energielabel") or {}
     vorige, bj = 0, []
     for r in cfg_s["bouwjaar"]:
-        bj.append(f"vóór {r['tot']} {r['punten']}" if not vorige else f"{vorige}–{r['tot'] - 1} {r['punten']}")
+        bj.append(f"Vóór {r['tot']} {r['punten']}" if not vorige else f"{vorige}–{r['tot'] - 1} {r['punten']}")
         vorige = r["tot"]
-    woorden = {"labels": _of([str(x).upper() for x in el.get("slechte_labels") or []]) or LEEG,
-               "bouwjaren": "; ".join(bj), "jaren": str(cfg_s["eigendom_jaren"]),
-               "opp": nl_getal(cfg_s["oppervlakte_max"]),
-               "aantal": nl_getal((cfg.get("drempels") or {}).get("aantal_grote_gemeenten"))}
+    ren = cfg_s["renovatie"]
+    woorden = {"loc_hoogste": nl_getal(cfg_s["locatie"]["hoogste"]),
+               "loc_secundair": nl_getal(cfg_s["locatie"]["secundair"]),
+               "eigendom": _trappen(cfg_s["eigendom"], lambda r: f"langer dan {r['langer_dan']} jaar").capitalize(),
+               "ren_labels": _of(ren["labels"]), "ren_bouwjaar": str(ren["bouwjaar_voor"]),
+               "ren_punten": nl_getal(ren["aanwijzing"]),
+               "labels": _trappen(cfg_s["energielabel"], lambda r: _of(r["labels"])),
+               "opp": _trappen(cfg_s["oppervlakte"], lambda r: f"tot en met {nl_getal(r['tot_en_met'])} m²").capitalize(),
+               "bouwjaren": ", ".join(bj), "splitsen": nl_getal(cfg_s["ontwikkeling"]["splitsen_boven"])}
+    maxima = {"locatie": max(cfg_s["locatie"].values()), "leegstand": cfg_s["leegstand"],
+              "renovatie": ren["maximum"], "ontwikkeling": cfg_s["ontwikkeling"]["punten"],
+              **{k: selectie.hoogste_punten(cfg_s[k]) for k in ("eigendom", "energielabel", "oppervlakte", "bouwjaar")}}
 
     def rij(sleutel: str, punten: str, noot: str = "", uit_: bool = False) -> str:
         label = escape(_m2(T["score." + sleutel].format(**woorden)))
         if noot:
-            label += f'<span class="klein">{escape(noot)}</span>'
+            label += f'<span class="klein">{escape(_m2(noot.format(**woorden)))}</span>'
         klasse = ' class="uit"' if uit_ else ""
         return f"<tr><td>{label}</td><td{klasse}>{escape(punten)}</td></tr>"
 
     rijen = []
-    for sleutel, cfg_sleutel in BREIN_SIGNALEN:
+    for sleutel in BREIN_SIGNALEN:
         if sleutel == "energielabel" and el.get("actief") is not True:
             rijen.append(rij(sleutel, T["score.uit"], T["score.uit.noot"], uit_=True))   # Lumi: getoond als uit
             continue
-        punten = max(r["punten"] for r in cfg_s["bouwjaar"]) if cfg_sleutel is None else cfg_s[cfg_sleutel]
-        noot = T["score.onbekend.noot"] if sleutel in BREIN_ONBEKEND else T.get(f"score.{sleutel}.noot", "")
-        rijen.append(rij(sleutel, _punten(punten), noot))
+        rijen.append(rij(sleutel, _punten(maxima[sleutel]), T[f"score.{sleutel}.noot"]))
     klassen = "".join(f"<tr><td>{escape(k['klasse'])} · {escape(k['actie'])}</td>"
                       f"<td>{escape(nl_getal(k['vanaf']))}+</td></tr>"
                       for k in sorted(cfg.get("klassen") or [], key=lambda k: -k["vanaf"]))
-    d_cfg = cfg["drempels"]["score_min_voor_werklijst"]
+    d_cfg, lever = cfg["drempels"]["score_min_voor_werklijst"], cfg["drempels"]["score_min_aanleveren"]
     regel = (p(T["regel.score"]) + f'<table>{"".join(rijen)}</table>'
              + f'<h3>{escape(T["score.klassen"])}</h3><table>{klassen}</table>'
-             + p(T["score.drempel"].format(drempel=nl_getal(d_cfg)) + " " + T["grenzen"])
+             + p(T["score.drempel"].format(drempel=nl_getal(d_cfg), aanleveren=nl_getal(lever)) + " " + T["grenzen"])
              + p(T["score.betrouwbaarheid"].format(
                  onder=nl_getal((cfg.get("betrouwbaarheid") or {}).get("handmatig_onder")))))
     stappen.append(stap("geschikt", T["geschikt.naam"].format(drempel=nl_getal(drempel)), nl_getal(geschikt),
@@ -6324,32 +6363,30 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
     # 7 verdeling, alleen voor Nederland
     split = None
     if landelijk:
-        n_groot, n_rest = sel.get("werklijst_groot"), sel.get("werklijst_elders")
-        aantal = nl_getal(sel.get("aantal_groot"))
-        _, plaatsen_groot, plaatsen_rest = nederland.aantallen(cfg)
-        w = {"n_groot": nl_getal(n_groot), "n_rest": nl_getal(n_rest), "aantal": aantal}
+        n_hoogste, n_secundair = sel.get("werklijst_hoogste"), sel.get("werklijst_secundair")
+        w = {"n_hoogste": nl_getal(n_hoogste), "n_secundair": nl_getal(n_secundair)}
+        namen = {r: ", ".join(gemeente_naam(s["woonplaats"]) for s in cfg["locaties"][r]) for r in GEBIEDEN}
         sub = (f'<span class="letters" aria-hidden="true"><span><i style="background:var(--s1)"></i>'
-               f'{escape(T["verdeling.groot"].format(**w))}</span><span><i style="background:#fff"></i>'
-               f'{escape(T["verdeling.rest"])}</span></span>'
+               f'{escape(T["verdeling.hoogste"])}</span><span><i style="background:#fff"></i>'
+               f'{escape(T["verdeling.secundair"])}</span></span>'
                f'<span class="vh">{escape(T["verdeling.sr"].format(**w))}</span>')
         stappen.append(stap("verdeling", T["verdeling.naam"], T["verdeling.getal"].format(**w), sub,
-                            p(T["regel.verdeling"].format(plaatsen_groot=nl_getal(plaatsen_groot),
-                                                          plaatsen_rest=nl_getal(plaatsen_rest), aantal=aantal)),
+                            p(T["regel.verdeling"].format(**woorden, **namen)),
                             getal_sr=True))
-        split = [n_groot or 0, n_rest or 0]
+        split = [n_hoogste or 0, n_secundair or 0]
     # 8 werklijst: alleen de naam (Ayman, Nova Q1); de schermlezer hoort het aantal, zoals in de band (0b1d010)
     wl = sel.get("werklijst") if landelijk else None
     stappen.append(stap("werklijst", T["werklijst.naam"], "", escape(T["werklijst.sub"].format(maand=maand_v)),
                         p((T["regel.werklijst"] if landelijk else T["regel.werklijst.gebied"])
-                          .format(maand=maand_v, gebied=gebied)),
+                          .format(maand=maand_v, gebied=gebied, aanleveren=nl_getal(lever),
+                                  per_dag=nl_getal((cfg.get("werklijst") or {}).get("top_per_dag")))),
                         sr=T["werklijst.sr"].format(werklijst=nl_getal(wl)) if wl is not None else ""))
     for nr, st in enumerate(stappen, 1):
         st["nr"] = str(nr)
         st["tip"] = T["tip.ring"].format(naam=st["naam"], getal=st["getal"]) if st["getal"] else st["naam"]
 
     if split:
-        kern = KAART_TEKST["kern.tip"].format(n_groot=nl_getal(split[0]), n_rest=nl_getal(split[1]),
-                                              aantal=nl_getal(sel.get("aantal_groot")))
+        kern = KAART_TEKST["kern.tip"].format(n_hoogste=nl_getal(split[0]), n_secundair=nl_getal(split[1]))
     else:
         kern = T["werklijst.naam"]
     cats = [{"k": c, "n": per_cat.get(c) or 0,

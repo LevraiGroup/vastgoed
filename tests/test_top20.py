@@ -26,6 +26,9 @@ doelgebied:
   nederland: true
 drempels:
   score_min_voor_werklijst: 40
+  score_min_aanleveren: {aanleveren}
+score:
+  formule: {formule}
 werklijst:
   verberg_dagen: 30
   top_grootte: {grootte}
@@ -61,6 +64,7 @@ class Klok:
 
 class Basis(unittest.TestCase):
     grootte, per_dag = 20, 20
+    aanleveren = 40   # gelijk aan de drempel: elke kandidaat is hier een lead (de route via het Kadaster: test_eigendom)
 
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -71,9 +75,13 @@ class Basis(unittest.TestCase):
         self.volume = self.map / "volume"
         self.volume.mkdir()
         self.config = self.map / "config.yaml"
-        self.config.write_text(CONFIG.format(grootte=self.grootte, per_dag=self.per_dag), encoding="utf-8")
+        self.schrijf_config()
         self.klok = Klok(utc(2026, 12, 10, 9, 0))   # 10:00 in Amsterdam
         self.bw = bewaard.Opslag(self.volume / "bewaard.json")
+
+    def schrijf_config(self, formule="proef-1"):
+        self.config.write_text(CONFIG.format(grootte=self.grootte, per_dag=self.per_dag, aanleveren=self.aanleveren,
+                                             formule=formule), encoding="utf-8")
 
     def top(self) -> top20.Top:
         """Een nieuwe Top op hetzelfde volume, zoals na een redeploy."""
@@ -240,14 +248,39 @@ class Redeploy(Basis):
         self.assertEqual((self.volume / top20.BESTAND).read_text(encoding="utf-8"), '{"versie": 9}')
 
 
+class AnderePuntentelling(Basis):
+    grootte, per_dag = 3, 5
+
+    def test_een_andere_formule_begint_opnieuw_en_de_teller_loopt_door(self):
+        oud = schrijf_werklijst(self.output, "2026-11", [90, 80, 70])
+        self.zet(oud[2], "bewaard")
+        self.assertEqual(self.top().stand()["ids"], oud[0:2])
+        nieuw = schrijf_werklijst(self.output, "2026-12", [66, 65, 64, 63], start=100)
+        self.assertEqual(self.top().stand()["ids"], oud[0:2] + nieuw[0:1])   # zelfde telling: N7, de oude blijven
+        self.schrijf_config("proef-2")
+        s = self.top().stand()
+        self.assertEqual(s["ids"], nieuw[0:2])                   # de oude eruit; vandaag was er nog plaats voor 2
+        self.assertEqual((s["binnen_vandaag"], s["nog_vandaag"]), (5, 0))
+        self.assertEqual(self.bw.alles()[oud[2]]["stand"], "bewaard")   # wat bewaard is, blijft bewaard
+        self.assertEqual(self.top().stand()["ids"], nieuw[0:2])  # één keer, niet bij elke vraag
+
+    def test_een_bestand_van_voor_de_formule_begint_ook_opnieuw(self):
+        ids = schrijf_werklijst(self.output, "2026-11", [90])
+        (self.volume / top20.BESTAND).write_text(json.dumps(
+            {"versie": 1, "dag": "2026-12-09", "binnen_vandaag": 1,
+             "top": [{"id": pid(900), "binnen": "2026-12-09", "lead": {"leadscore": 75}}]}), encoding="utf-8")
+        self.assertEqual(self.top().stand()["ids"], ids)
+
+
 class Instellingen(unittest.TestCase):
     def test_het_echte_config_yaml(self):
         ins = top20.lees_config(BASIS / "config.yaml")
-        self.assertEqual((ins["grootte"], ins["per_dag"], ins["drempel"]), (20, 20, 40))
+        self.assertEqual((ins["grootte"], ins["per_dag"], ins["drempel"], ins["aanleveren"]), (20, 20, 55, 70))
+        self.assertTrue(ins["formule"])
         self.assertEqual(ins["gebied"], "nederland")
 
     def test_een_ontbrekende_of_foute_sleutel_wordt_genoemd(self):
-        goed = {"doelgebied": {"nederland": True}, "drempels": {"score_min_voor_werklijst": 40},
+        goed = {"doelgebied": {"nederland": True}, "drempels": {"score_min_voor_werklijst": 40, "score_min_aanleveren": 70},
                 "werklijst": {"verberg_dagen": 30, "top_grootte": 20, "top_per_dag": 20}}
         for sleutel, waarde in (("top_grootte", None), ("top_per_dag", 0), ("top_per_dag", True), ("top_grootte", 2.0)):
             cfg = json.loads(json.dumps(goed))
@@ -257,10 +290,13 @@ class Instellingen(unittest.TestCase):
                 cfg["werklijst"][sleutel] = waarde
             with self.subTest(sleutel=sleutel, waarde=waarde), self.assertRaisesRegex(top20.Fout, sleutel):
                 top20.instellingen(cfg)
+        del goed["drempels"]["score_min_aanleveren"]
+        with self.assertRaisesRegex(top20.Fout, "score_min_aanleveren"):
+            top20.instellingen(goed)
 
     def test_een_stad_als_gebied(self):
         cfg = {"doelgebied": {"steden": ["'s-Gravenhage"], "nederland": False},
-               "drempels": {"score_min_voor_werklijst": 40},
+               "drempels": {"score_min_voor_werklijst": 40, "score_min_aanleveren": 70},
                "werklijst": {"verberg_dagen": 30, "top_grootte": 20, "top_per_dag": 20}}
         self.assertEqual(top20.instellingen(cfg)["gebied"], "sgravenhage")
 

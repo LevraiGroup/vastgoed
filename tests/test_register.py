@@ -186,7 +186,6 @@ class TestLandelijk(TijdelijkeMap):
 
     def setUp(self):
         super().setUp()
-        import cbs_gemeenten
         import nederland
         import run_proef
         self.nederland, self.run_proef = nederland, run_proef
@@ -194,19 +193,21 @@ class TestLandelijk(TijdelijkeMap):
         (self.map / "data").mkdir()
         snap = types.SimpleNamespace(pad=self.map / "snap.sqlite", ophaaldatum="2026-11-01", landelijk=True,
                                      omschrijving=lambda: "stub")
-        groot = [g["gemeentecode"] for g in cbs_gemeenten.lees() if g["rang"] <= 25]
-        # Elke grote gemeente een pand met score 9, en Delft (0503, niet bij de 25) tien met score 9-18.
-        self.panden = [dict(pand(1, 9, code), gemeentecode=code) for code in groot]
-        self.panden += [dict(pand(i, 8 + i, "0503"), gemeentecode="0503") for i in range(1, 11)]
+        # Elke stad van Levrai een pand met score 9, en Delft tien met score 9-18.
+        self.panden = [dict(pand(1, 9, s["gemeentecode"]), gemeentecode=s["gemeentecode"], woonplaats=s["woonplaats"],
+                            locatieprioriteit=s["prioriteit"])
+                       for s in nederland.steden(selectie.load_config()) if s["woonplaats"] != "Delft"]
+        self.panden += [dict(pand(i, 8 + i, "0503"), gemeentecode="0503", woonplaats="Delft",
+                             locatieprioriteit="hoogste") for i in range(1, 11)]
         for p in self.panden:
-            p.update({"aantal_vbo": 1, "uitsluitredenen": [], "hoofdadres": "", "woonplaats": "",
+            p.update({"aantal_vbo": 1, "uitsluitredenen": [], "hoofdadres": "",
                       "opp_per_functie": {}, "aantal_per_functie": {}})
         mock.patch.object(nederland, "nieuwste_snapshot", lambda cfg, keuze: snap).start()
         mock.patch.object(selectie, "stroom_panden",
                           lambda *a, **k: (copy.deepcopy(p) for p in self.panden)).start()
         self.addCleanup(mock.patch.stopall)
-        # Drempel 8: deze nagemaakte panden scoren 9 tot 18 (de registermechaniek, niet de v1.1-score).
-        self.cfg = cfg_met(werklijst_max=6, werklijst_min=1, werklijst_aandeel_overig=0.5, score_min_voor_werklijst=8)
+        # Drempel 8: deze nagemaakte panden scoren 9 tot 18 (de registermechaniek, niet de echte score).
+        self.cfg = cfg_met(werklijst_max=6, werklijst_min=1, score_min_voor_werklijst=8)
         self.cfg["doelgebied"]["nederland"] = True
 
     def draai(self, cfg=None):
@@ -222,18 +223,18 @@ class TestLandelijk(TijdelijkeMap):
         zonder = self.werklijst_ids()
         totalen = json.loads((self.map / "data" / "panden_nederland.json").read_text(encoding="utf-8"))["totalen"]
         delft_in_lijst = [i for i in zonder if i.startswith("0503")]
-        self.assertEqual(len(delft_in_lijst), 3)
+        self.assertEqual(len(delft_in_lijst), 6)   # score 18 t/m 13: de beste zes, ongeacht de stad
         self.pad.unlink()
         register.Register(self.pad).leg_vast("werklijst_delft_2026-08.csv", "2026-08", delft_in_lijst[:2])
         self.assertEqual(self.draai(), 0)
         met = self.werklijst_ids()
         self.assertEqual(len(met), 6)
         self.assertFalse(set(delft_in_lijst[:2]) & set(met))
-        self.assertEqual(len([i for i in met if i.startswith("0503")]), 3)  # aangevuld met de volgende
+        self.assertEqual(len([i for i in met if i.startswith("0503")]), 6)  # aangevuld met de volgende twee
         # De landelijke tellingen op het dashboard blijven alle geschikte panden tellen.
         na = json.loads((self.map / "data" / "panden_nederland.json").read_text(encoding="utf-8"))["totalen"]
-        self.assertEqual({k: na[k] for k in ("geschikt", "geschikt_25", "geschikt_overig")},
-                         {k: totalen[k] for k in ("geschikt", "geschikt_25", "geschikt_overig")})
+        self.assertEqual({k: na[k] for k in ("geschikt", "geschikt_hoogste", "geschikt_secundair")},
+                         {k: totalen[k] for k in ("geschikt", "geschikt_hoogste", "geschikt_secundair")})
         # crit. 4 (landelijk): in de mastervoorraad zegt eerder_geselecteerd 'ja' bij precies die twee.
         master = lees_csv(self.map / "uit" / "mastervoorraad_nederland.csv")
         self.assertEqual({r["bag_pand_id"] for r in master if r["eerder_geselecteerd"] == "ja"},
@@ -266,8 +267,8 @@ class TestDelftMaanden(unittest.TestCase):
     def setUpClass(cls):
         cls.cfg = delft_basis(selectie.load_config())
         cls.cfg["doelgebied"]["nederland"] = False
-        # VA-108: Delft zonder labels haalt de drempel van 40 met 2 panden; de registermechaniek over drie
-        # maanden vraagt er meer dan 1.500, dus deze tests draaien op drempel 28 (10.117 geschikte panden).
+        # Delft zonder labels haalt de drempel van 55 niet; de registermechaniek over drie maanden vraagt meer dan
+        # 1.500 panden, dus deze tests draaien op drempel 28 (19.873 geschikte panden).
         cls.cfg["drempels"]["score_min_voor_werklijst"] = 28
         with contextlib.redirect_stdout(io.StringIO()):
             cls.panden = selectie.verwerk(["Delft"], cls.cfg, "Delft", snapshot="vbo_delft.json")
@@ -323,7 +324,7 @@ class TestDelftMaanden(unittest.TestCase):
         self.assertEqual([r["bag_pand_id"] for r in reg.regels], alle)
         self.assertEqual([r["maand"] for r in reg.regels], [m for m in maanden for _ in range(500)])
         # crit. 2: elke maand vult aan met de hoogst scorende nog niet geleverde panden.
-        geschikt = sorted((p for p in self.panden if not p["uitgesloten"] and p["categorieen"]
+        geschikt = sorted((p for p in self.panden if not p["uitgesloten"]   # sinds VA-108 is een categorie niet nodig
                            and p["leadscore"] >= self.cfg["drempels"]["score_min_voor_werklijst"]),
                           key=lambda p: -p["leadscore"])
         for i, x in enumerate(per_maand):

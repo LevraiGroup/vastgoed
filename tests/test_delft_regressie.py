@@ -59,13 +59,15 @@ BEWAAKTE_PATRONEN = (
 VERWACHT = {
     "vbo": 61_993,
     "panden": 24_008,
-    "uitgesloten": 1_314,
-    "in_categorie": 2_346,
-    "per_categorie": {"A": 348, "B": 322, "C": 1_322, "D": 562, "E": 360},
-    # VA-108 (Ayman 2026-12-08, Levrai v1.1): drempel 8 -> 40 en werklijst 1.668 -> 2. Zonder energielabels
-    # (de Delft-basis) en zonder gemeente haalt een pand hooguit 30 punten, met BAG-leegstand 50.
-    "werklijst_drempel": 40,
-    "werklijst": 2,
+    # Levrai, aangescherpte criteria: boven 300 m² en zonder woonfunctie (en niet leeg) valt af, dus veel meer
+    # uitgesloten (was 1.314) en minder panden in A-E (was 2.346).
+    "uitgesloten": 4_090,
+    "in_categorie": 975,
+    "per_categorie": {"A": 196, "B": 118, "C": 532, "D": 216, "E": 11},
+    # Zonder energielabels (de Delft-basis) en zonder Kadaster haalt een pand hooguit 40 van de 55 punten.
+    "werklijst_drempel": 55,
+    "hoogste_score": 40,
+    "werklijst": 0,
 }
 
 
@@ -135,6 +137,7 @@ class TestDelftCijfers(unittest.TestCase):
         drempel = self.cfg["drempels"]["score_min_voor_werklijst"]
         n = sum(1 for p in self.actief if p["leadscore"] >= drempel)  # VA-108: geen categorie nodig
         self.assertEqual(n, VERWACHT["werklijst"])
+        self.assertEqual(max(p["leadscore"] for p in self.actief), VERWACHT["hoogste_score"])
 
     def _vereis_csv(self):
         if self.csv_rijen is None:

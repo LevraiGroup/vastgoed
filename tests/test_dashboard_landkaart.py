@@ -1,6 +1,6 @@
 """
 VA-85: de navy band boven het kantoor met de landkaart, het brein en de stroom (Lumi's concepten
-A, B en C samen). De stippen komen uit de werklijst, de 25 grootste uit het CBS-bestand van VA-65,
+A, B en C samen). De stippen komen uit de werklijst, de steden uit config.yaml (locaties),
 de vijf cijfers uit de totalen, en elke tekst uit Python. Geen data nodig: de pagina wordt gebouwd
 op een tijdelijke data-map, net als in test_dashboard_nederland.py.
 """
@@ -17,7 +17,8 @@ sys.path.insert(0, str(HIER.parent))
 sys.path.insert(0, str(HIER))
 
 import build_dashboard as bd  # noqa: E402
-import cbs_gemeenten  # noqa: E402
+import nederland  # noqa: E402
+from selectie import load_config  # noqa: E402
 from test_dashboard_nederland import TOTALEN, cfg, pand  # noqa: E402
 
 
@@ -55,7 +56,7 @@ class Gebouwd(unittest.TestCase):
         a = pand(1, "Amsterdam")
         u = dict(pand(2, "Utrecht (gemeente)", "Utrecht"), gemeentecode="0344", x=136000.0, y=456000.0,
                  pandcategorie="A", categorieen=["A", "C"])
-        e = dict(pand(3, "Delft", groot=False), gemeentecode="0503", x=84300.0, y=447500.0, pandcategorie="E")
+        e = dict(pand(3, "Delft", hoogste=False), gemeentecode="0503", x=84300.0, y=447500.0, pandcategorie="E")
         return [a, u, e]
 
     def test_de_stippen_volgen_de_invoer(self):
@@ -68,8 +69,11 @@ class Gebouwd(unittest.TestCase):
             breedte, lengte = bd.rd_naar_wgs84(p["x"], p["y"])
             verwacht.append(bd._kort(breedte, lengte))
         self.assertEqual([s[:2] for s in pt], verwacht)
-        # kleur: categorie (A=0 … E=4), +5 = ring voor score ≥ 8 (alle drie scoren 10)
-        self.assertEqual([s[2] for s in pt], [2 + 5, 0 + 5, 4 + 5])
+        # kleur: categorie (A=0 … E=4, geen=5), +6 = ring voor score ≥ 8 (alle drie scoren 10)
+        self.assertEqual([s[2] for s in pt], [2 + 6, 0 + 6, 4 + 6])
+        _, zonder = self.bouw([dict(lijst[0], pandcategorie="", categorieen=[])])
+        self.assertEqual(zonder["pt"][2], 5 + 6)   # een pand zonder categorie krijgt geen kleur van A
+        self.assertIn("kl.s[c % 6] || kl.t2", script())
         # Een andere invoer geeft andere stippen: een pand verhuist, een ander valt weg en krijgt score 7.
         lijst[0] = dict(lijst[0], x=233000.0, y=582000.0)   # Groningen
         lijst[2] = dict(lijst[2], leadscore=7)
@@ -84,16 +88,17 @@ class Gebouwd(unittest.TestCase):
         self.assertEqual(bd._kort(52.37404, 4.88969), [237, 189])
         self.assertEqual(bd.KAART_STAP, 100)   # honderdste graad: 1,1 km breedte, 0,7 km lengte
 
-    def test_gemeenten_uit_het_cbs_bestand(self):
+    def test_steden_uit_de_config(self):
         _, k = self.bouw(self.lijst())
-        grote = cbs_gemeenten.grootste(25)
-        self.assertEqual([g["naam"] for g in k["gm"]], [bd.gemeente_naam(g["gemeente"]) for g in grote])
+        self.assertEqual([g["naam"] for g in k["gm"]], ["Amsterdam", "Utrecht", "'s-Gravenhage", "Arnhem"])
         pt = [k["pt"][i:i + 4] for i in range(0, len(k["pt"]), 4)]
         namen = [k["gm"][s[3]]["naam"] if s[3] >= 0 else "elders" for s in pt]
         self.assertEqual(namen, ["Amsterdam", "Utrecht", "elders"])
         tel = {g["naam"]: g["n"] for g in k["gm"]}
-        self.assertEqual((tel["Amsterdam"], tel["Utrecht"], tel["Rotterdam"]), (1, 1, 0))
-        self.assertTrue(all(g["ll"] for g in k["gm"]), "elke grote gemeente heeft een punt uit kaart_nl")
+        self.assertEqual((tel["Amsterdam"], tel["Utrecht"], tel["Arnhem"]), (1, 1, 0))
+        # Elke stad van de echte config heeft een punt in het kaartbestand.
+        punten = bd.lees_kaart()["gemeenten"]
+        self.assertEqual([s for s in nederland.steden(load_config()) if s["gemeentecode"] not in punten], [])
 
     def test_vijf_cijfers_gelijk_aan_de_rest_van_de_pagina(self):
         html, k = self.bouw(self.lijst())
@@ -113,8 +118,8 @@ class Gebouwd(unittest.TestCase):
         aria = k["tekst"]["aria"]
         self.assertTrue(aria.startswith(f"Selectie op de BAG van 1{bd.NBSP}november{bd.NBSP}2026: 9.998.456 "
                                         "verblijfsobjecten, 6.568.913 panden, 441.997 in categorie A tot en met E, "
-                                        "263.319 met score 8 of hoger, 4 op je werklijst: 3 uit de 25 grootste "
-                                        "gemeenten en 1 elders."), aria)
+                                        "263.319 met score 8 of hoger, 4 op je werklijst: 3 in steden met de "
+                                        "hoogste prioriteit en 1 in secundaire steden."), aria)
         self.assertTrue(aria.endswith("Amsterdam 1, Utrecht 1."), aria)
         self.assertIn('<canvas class="band-doek" id="landkaart" role="img" aria-label="Selectie op de BAG', html)
 

@@ -229,11 +229,12 @@ class EchteOutput(unittest.TestCase):
             self.skipTest("geen output/*.csv in deze map")
         voor = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in bestanden}
         panden = betaald.lees_panden(BASIS / "output")
-        pand = panden["0503100000026198"]  # de eerste Delftse lead
-        self.assertEqual(pand["hoofdadres"], "Hippolytusbuurt 1, 2611HM Delft")
-        self.assertEqual(len(pand["gekoppelde_adressen"]), 8)
-        # Sinds VA-108 (6ed1899) staat hij niet meer in de landelijke werklijst, dus alleen de Delftse rij.
-        self.assertEqual(pand["datapeildatum"], "2026-08-04")
+        pand = panden["0503100000020062"]  # een Delfts pand met veel adressen uit de mastervoorraad
+        self.assertEqual(pand["hoofdadres"], "Achterom 59A, 2611PM Delft")
+        self.assertEqual(len(pand["gekoppelde_adressen"]), 11)
+        # Uit git alleen de Delftse rij; na een landelijke run op deze machine wint de rij uit
+        # mastervoorraad_nederland.csv (niet in git), met de nieuwere datum.
+        self.assertIn(pand["datapeildatum"], ("2026-08-04", "2026-11-01"))
         na = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((BASIS / "output").glob("*.csv"))}
         self.assertEqual(voor, na)
 

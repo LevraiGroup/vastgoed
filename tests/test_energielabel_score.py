@@ -1,4 +1,4 @@
-"""VA-101/VA-108: het energielabel in de v1.1-score (+10 voor D t/m G; geen label is onbekend), en telt_mee_vanaf."""
+"""VA-101/VA-108: het energielabel in de score (F/G 10, D/E 8, beter 0; geen label is onbekend), en telt_mee_vanaf."""
 import copy
 import unittest
 
@@ -18,9 +18,9 @@ def pand(label, peil="2026-12-01"):
 
 class EnergielabelPunten(unittest.TestCase):
     def test_d_t_m_g_krijgen_de_punten(self):
-        for label in ("D", "E", "F", "G"):
+        for label, verwacht in (("D", 8), ("E", 8), ("F", 10), ("G", 10)):   # Levrai deel 6: hoog en zeer hoog
             punten, zekerheid, _ = selectie._energielabel(pand(label), cfg())
-            self.assertEqual((punten, zekerheid), (10, "geverifieerd"), label)
+            self.assertEqual((punten, zekerheid), (verwacht, "geverifieerd"), label)
 
     def test_a_tot_c_krijgen_niets(self):
         for label in ("A+++", "A", "B", "C"):

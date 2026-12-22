@@ -116,7 +116,9 @@ categorieen:
 # --- Sectie 3: uitsluitingen ---
 uitsluitingen:
   bouwjaar_vanaf: 2000          # tenzij ander sterk kanssignaal
-  opp_groter_dan: 2000
+  opp_groter_dan: 300           # Levrai, december 2026, deel 3: groter dan 300 m² automatisch uitsluiten; geen minimum
+  woonfunctie_vereist: true     # deel 2: residentieel. Een pand zonder woonfunctie doet alleen mee als het volgens de BAG leegstaat
+  opp_onbekend_tot: 1           # m²: de BAG zet 1 m² neer als de oppervlakte niet is gemeten; dat telt als onbekend
   # Gebruiksdoelen die op zichzelf uitsluiten (alleen als het pand niets anders bevat)
   enkel_gebruiksdoel_uitsluiten:
     - "industriefunctie"
@@ -137,25 +139,67 @@ uitsluitingen:
   modern_complex_vbo_min: 16
   modern_complex_bouwjaar_vanaf: 1990
 
-# --- Sectie 4: leadscore 0–100 (Levrai-briefing v1.1, sectie 05; Ayman 2026-12-08, VA-108) ---
-# leadscore = som van de punten voor aangetoonde criteria. Onbekend levert 0 punten op, maar staat per pand
-# apart in de score-opbouw. Geen automatische uitsluiting alleen wegens ontbrekende data.
+# --- Locaties (Levrai, aangescherpte acquisitiecriteria, december 2026, deel 1) ---
+# Alleen panden in deze steden doen mee; elk ander pand valt af. De woonplaats is die van de BAG, en samen met de
+# gemeentecode: een dorp in dezelfde gemeente (Hoek van Holland, Prinsenbeek, Vleuten) hoort er dus niet bij.
+locaties:
+  hoogste:
+    - {woonplaats: "Amsterdam", gemeentecode: "0363"}
+    - {woonplaats: "Rotterdam", gemeentecode: "0599"}
+    - {woonplaats: "'s-Gravenhage", gemeentecode: "0518"}
+    - {woonplaats: "Utrecht", gemeentecode: "0344"}
+    - {woonplaats: "Haarlem", gemeentecode: "0392"}
+    - {woonplaats: "Leiden", gemeentecode: "0546"}
+    - {woonplaats: "Delft", gemeentecode: "0503"}
+    - {woonplaats: "Eindhoven", gemeentecode: "0772"}
+    - {woonplaats: "Breda", gemeentecode: "0758"}
+    - {woonplaats: "Wassenaar", gemeentecode: "0629"}
+  secundair:
+    - {woonplaats: "Dordrecht", gemeentecode: "0505"}
+    - {woonplaats: "Schiedam", gemeentecode: "0606"}
+    - {woonplaats: "Amstelveen", gemeentecode: "0362"}
+    - {woonplaats: "Amersfoort", gemeentecode: "0307"}
+    - {woonplaats: "Arnhem", gemeentecode: "0202"}
+    - {woonplaats: "Nijmegen", gemeentecode: "0268"}
+    - {woonplaats: "Tilburg", gemeentecode: "0855"}
+    - {woonplaats: "Hilversum", gemeentecode: "0402"}
+    - {woonplaats: "Maastricht", gemeentecode: "0935"}
+    - {woonplaats: "Groningen", gemeentecode: "0014"}
+    - {woonplaats: "'s-Hertogenbosch", gemeentecode: "0796"}
+
+# --- Leadscore 0–100 (Levrai, aangescherpte acquisitiecriteria, december 2026, deel 3 t/m 7) ---
+# De acht onderdelen en hun maximum komen van Levrai: locatie 25, leegstand 20, eigendomsduur 15, renovatiebehoefte
+# 15, energielabel 10, oppervlakte 5, bouwjaar 5, ontwikkelpotentie 5. Levrai noemt per onderdeel "zeer hoog", "hoog",
+# "middelhoog" en "laag"; de punten daarvoor zijn onze vertaling: 100%, 75%, 50% en 0% van het maximum, afgerond.
+# Onbekend levert 0 punten op, maar staat per pand apart in de score-opbouw.
 score:
-  woonfunctie: 15                 # minstens één verblijfsobject met woonfunctie (BAG, geverifieerd)
-  leegstand: 20                   # bevestigde leegstand
+  formule: "levrai-2026-12"       # naam van deze puntentelling; verandert hij, dan begint de top op de server opnieuw (top20.py)
+  locatie: {hoogste: 25, secundair: 19}
+  leegstand: 20
   leegstand_bag_telt: true        # BAG 'buiten gebruik' telt als leegstand, gemarkeerd als indicatief
-  energielabel_slecht: 10         # label uit bronnen.energielabel.slechte_labels (EP-Online); geen label = onbekend
+  eigendom:                       # jaren sinds de laatste overdracht (Kadaster Koopsom, per pand opgezocht: eigendom.py)
+    - {langer_dan: 30, punten: 15}
+    - {langer_dan: 20, punten: 11}
+    - {langer_dan: 15, punten: 8}   # 5–15 jaar en korter: 0
+  renovatie:                      # geen bron voor de onderhoudsstaat; dit is alleen een aanwijzing, dus nooit het maximum
+    maximum: 15
+    aanwijzing: 11                # slecht label én oud pand samen
+    labels: ["F", "G"]
+    bouwjaar_voor: 1970
+  energielabel:                   # RVO EP-online; A, B en C: 0. Geen label = onbekend: nader onderzoeken
+    - {labels: ["F", "G"], punten: 10}
+    - {labels: ["D", "E"], punten: 8}
+  oppervlakte:                    # gebruiksoppervlakte van het hele pand; eerste regel die past. Boven 300 m² valt af (uitsluitingen)
+    - {tot_en_met: 150, punten: 5}
+    - {tot_en_met: 200, punten: 4}
+    - {tot_en_met: 250, punten: 3}
   bouwjaar:                       # eerste regel waarvan het bouwjaar onder 'tot' ligt; later of onbekend = 0
-    - {tot: 1945, punten: 10}
-    - {tot: 1970, punten: 8}
-    - {tot: 1991, punten: 5}
-  eigendom_lang: 10               # eigendom langer dan eigendom_jaren (Kadaster): nog geen bulkbron, dus onbekend
-  eigendom_jaren: 15
-  oppervlakte_klein: 5            # totale gebruiksoppervlakte van het pand hooguit oppervlakte_max m²
-  oppervlakte_max: 300
-  renovatiepotentie: 10           # nog geen bron: onbekend
-  splitsing_transformatie: 10     # nog geen bron: onbekend
-  courante_locatie: 10            # in een van de drempels.aantal_grote_gemeenten (CBS), indicatief
+    - {tot: 1945, punten: 5}
+    - {tot: 1970, punten: 4}
+    - {tot: 1991, punten: 3}
+  ontwikkeling:                   # aanwijzing uit de BAG: wonen + winkel/kantoor/bedrijf, leeg zonder woonfunctie, of één grote woning
+    punten: 5
+    splitsen_boven: 150           # één woning van meer dan zoveel m²
   schaal_max: 100                 # som van alle maxima hierboven; moet 100 blijven
 
 # Klassen (briefing v1.1): de eerste regel waarvan de leadscore 'vanaf' haalt.
@@ -173,13 +217,10 @@ betrouwbaarheid:
   handmatig_onder: 50
 
 drempels:
-  score_min_voor_werklijst: 40   # klasse C en hoger (VA-108, R6)
+  score_min_voor_werklijst: 55   # kandidaat: haalt met de volle 15 punten voor eigendomsduur de 70 nog
+  score_min_aanleveren: 70       # lead: Levrai, december 2026, deel 7: "uitsluitend leads vanaf 70 punten aanleveren"
   werklijst_min: 200
   werklijst_max: 500
-  # Alleen voor doelgebied Nederland (VA-37): de werklijst komt vooral uit de grootste gemeenten
-  # volgens CBS (referentie/gemeenten_cbs_<jaar>.csv), en een klein deel uit de rest van het land.
-  aantal_grote_gemeenten: 25
-  werklijst_aandeel_overig: 0.10  # 10% van werklijst_max van buiten de grote gemeenten (Nova, Q9b)
 
 # --- Sectie 8: externe verrijkingsbronnen ---
 # Voeden de 'wacht'-signalen in de leadscore. Standaard UIT: zonder sleutel blijft het
@@ -196,7 +237,6 @@ bronnen:
     map: "data/energielabel"    # maand-zip en energielabel_<snapshot>.sqlite; relatief aan deze map, of absoluut. Op Railway: /data/energielabel (README)
     api_url: "https://public.ep-online.nl/api/v5"
     api_key: ""                 # alleen voor verrijk.py per adres; blijft leeg in git. De bulk gebruikt EP_ONLINE_API_KEY
-    slechte_labels: ["D", "E", "F", "G"]   # briefing v1.1: D t/m G
     max_bevragingen: 2000       # veiligheidsplafond per run in API-modus
 
 # === BETAALDE BRONNEN (VA-54) ======================================================

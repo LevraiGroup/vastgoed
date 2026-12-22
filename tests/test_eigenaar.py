@@ -101,9 +101,9 @@ class Adressen(unittest.TestCase):
     def test_dezelfde_adressen_uit_de_csv_als_op_de_pagina(self):
         # De pagina krijgt ze uit data/panden_*.json (build_dashboard), de server uit output/*.csv (betaald.py).
         import build_dashboard as bd
-        pand = betaald.lees_panden(BASIS / "output")["0503100000026198"]  # Hippolytusbuurt 1, 8 adressen
+        pand = betaald.lees_panden(BASIS / "output")["0503100000020062"]  # Achterom 59A, 11 adressen
         self.assertEqual([s for s, _ in bd.eigenaar_adressen_lead(pand)], eigenaar.adres_sleutels(pand))
-        self.assertEqual(len(eigenaar.adres_sleutels(pand)), 8)
+        self.assertEqual(len(eigenaar.adres_sleutels(pand)), 11)
 
 
 class Gevonden(unittest.TestCase):

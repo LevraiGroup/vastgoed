@@ -1,5 +1,18 @@
 """
-De top 20 op de server (VA-112): één gedeelde lijst van hoogstens 20 werklijstleads waar Levrai eerst aan werkt.
+De top 20 op de server (VA-112): één gedeelde lijst van hoogstens 20 leads waar Levrai eerst aan werkt.
+
+Levrai, aangescherpte acquisitiecriteria (december 2026), deel 7: "Uitsluitend leads vanaf 70 punten aanleveren." De
+werklijst bevat kandidaten (vanaf drempels.score_min_voor_werklijst); zonder de eigendomsduur haalt bijna geen pand
+de 70. Daarom:
+
+- Een kandidaat neemt eerst een plaats in als "in onderzoek": de pagina toont hem niet, topverrijking.py haalt zijn
+  laatste verkoop op bij het Kadaster (VA-114, dezelfde grenzen als voorheen: hoogstens top_per_dag per dag, en het
+  weekplafond van betaald.py).
+- Komt hij daarmee op drempels.score_min_aanleveren of hoger, dan is hij een lead en staat hij op de pagina. Een
+  kandidaat die er zonder Kadaster al is, staat er meteen.
+- Blijft hij eronder, dan valt hij af en komt hij niet terug; zijn plaats is voor de volgende kandidaat.
+- Verandert de puntentelling (score.formule in config.yaml), dan begint de top opnieuw: wat er onder de oude
+  telling in stond en niet bewaard of verborgen was, gaat eruit. De teller van de dag loopt door.
 
 Ayman, 2026-12-10: "max 20 kwalitatieve leads per dag" en "20 leads bovenaan, en pas weg 1 wanneer het wel/niet
 bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en verrijking"):
@@ -31,7 +44,7 @@ wordt alleen geschreven als er iets veranderde. Het bestand staat op blijvende o
 
 Vorm op schijf:
 
-    {"versie": 1, "dag": "2026-12-10", "binnen_vandaag": 20,
+    {"versie": 1, "formule": "levrai-2026-12", "dag": "2026-12-10", "binnen_vandaag": 20,
      "top": [{"id": "<bag_pand_id>", "binnen": "2026-12-10", "lead": {"leadscore": 70, "klasse": "A", ...}}]}
 
 Alleen de standaardbibliotheek (en pyyaml, al een afhankelijkheid, voor config.yaml).
@@ -92,7 +105,7 @@ def _heel(blok: dict, sleutel: str, naam: str) -> int:
 
 
 def instellingen(cfg) -> dict:
-    """De vier getallen en het gebied uit config.yaml, kaal gelezen: wat ontbreekt, noemt de sleutel (LESSONS 11-11)."""
+    """De vijf getallen, de puntentelling en het gebied uit config.yaml, kaal gelezen: wat ontbreekt, noemt de sleutel (LESSONS 11-11)."""
     if not isinstance(cfg, dict):
         raise Fout("config.yaml is geen blok")
     w, d = cfg.get("werklijst"), cfg.get("drempels")
@@ -101,6 +114,8 @@ def instellingen(cfg) -> dict:
         "per_dag": _heel(w, "top_per_dag", "werklijst.top_per_dag"),
         "verberg_dagen": _heel(w, "verberg_dagen", "werklijst.verberg_dagen"),
         "drempel": _heel(d, "score_min_voor_werklijst", "drempels.score_min_voor_werklijst"),
+        "aanleveren": _heel(d, "score_min_aanleveren", "drempels.score_min_aanleveren"),
+        "formule": str((cfg.get("score") or {}).get("formule") or ""),
     }
     gebied = cfg.get("doelgebied") or {}
     if gebied.get("nederland"):
@@ -240,20 +255,21 @@ class Top:
                            "maand": WERKLIJST_NAAM.fullmatch(pad.name).group("maand")}
         return self._cache["leads"], self._cache["maand"]
 
-    def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str]]:
+    def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str], bool]:
         """
         VA-111: per pand met een gedateerd antwoord of Koopsom "geen verkoop" zijn eigendomsregel; en VA-114: de
-        panden met een bewaard Koopsom-antwoord (verrijkt). Onleesbaar: geen regels, niemand verrijkt, een logregel.
+        panden met een bewaard Koopsom-antwoord (verrijkt). Onleesbaar: geen regels, niemand verrijkt, een logregel, en
+        False: wie al was afgevallen, is dan niet te herkennen, dus komt er even niemand bij.
         """
         if self.antwoorden is None or getattr(self.antwoorden, "pad", None) is None:
-            return {}, set()
+            return {}, set(), True
         try:
             panden = eigendom.per_pand(self.antwoorden)
             regels = eigendom.regels_uit(panden, amsterdamse_dag(nu), cfg)
         except Exception as fout:  # noqa: BLE001 - dan is eigendom onbekend, 0 punten: nooit geraden
             self.log(f"LET OP: bewaarde antwoorden niet te lezen voor de top 20 ({type(fout).__name__})", flush=True)
-            return {}, set()
-        return regels, {pid for pid, a in panden.items() if eigendom.GEEN_VERKOOP_BRON in a}
+            return {}, set(), False
+        return regels, {pid for pid, a in panden.items() if eigendom.GEEN_VERKOOP_BRON in a}, True
 
     # -------------------------------------------------------------- bijwerken
     def stand(self) -> dict:
@@ -268,7 +284,7 @@ class Top:
         dag = amsterdamse_dag(nu)
         with self._slot:
             leads, maand = self._werklijst(ins["gebied"])
-            regels, verrijkt = self._eigendom(nu, ins["score"])
+            regels, verrijkt, leesbaar = self._eigendom(nu, ins["score"])
 
             def huidig(lead: dict, pid: str) -> dict:   # de CSV-waarden plus een bewaard Kadaster-antwoord (VA-111)
                 return eigendom.pas_toe(lead, regels[pid], ins["score"]) if pid in regels else dict(lead)
@@ -281,6 +297,15 @@ class Top:
             if data["dag"] != dag:   # een nieuwe Amsterdamse dag: de teller begint opnieuw
                 data["dag"], data["binnen_vandaag"] = dag, 0
 
+            if data.get("formule", "") != ins["formule"]:   # een andere puntentelling: de top begint opnieuw
+                data["formule"], data["top"] = ins["formule"], []
+
+            def punten(lead: dict) -> int:
+                return int(lead.get("leadscore") or 0)
+
+            def afgevallen(pid: str, lead: dict) -> bool:   # het Kadaster heeft geantwoord en het is niet genoeg
+                return pid in verrijkt and punten(lead) < ins["aanleveren"]
+
             def open_(pid: str) -> bool:
                 return not behandeld(stand_bewaard.get(pid), nu, ins["verberg_dagen"])
 
@@ -292,10 +317,12 @@ class Top:
             for r in top:
                 if r["id"] in rauw:
                     r["lead"] = {k: rauw[r["id"]][k] for k in LEADVELDEN}
-            # 3. Vrije plaatsen vullen, beste eerst, zolang de dag nog binnenkomsten heeft.
+            # 3. Wie na het Kadaster onder de aanlevergrens blijft, is geen lead en maakt plaats.
+            top = [r for r in top if not afgevallen(r["id"], huidig(r["lead"], r["id"]))]
+            # 4. Vrije plaatsen vullen, beste eerst, zolang de dag nog binnenkomsten heeft.
             in_top = {r["id"] for r in top}
-            kandidaten = sorted((l for l in leads if l["leadscore"] >= ins["drempel"]),
-                                key=lambda l: (-l["leadscore"], positie[l["id"]]))
+            kandidaten = sorted((l for l in leads if l["leadscore"] >= ins["drempel"] and not afgevallen(l["id"], l)),
+                                key=lambda l: (-l["leadscore"], positie[l["id"]])) if leesbaar else []
             for l in kandidaten:
                 if len(top) >= ins["grootte"] or data["binnen_vandaag"] >= ins["per_dag"]:
                     break
@@ -304,7 +331,7 @@ class Top:
                 top.append({"id": l["id"], "binnen": dag, "lead": {k: rauw[l["id"]][k] for k in LEADVELDEN}})
                 in_top.add(l["id"])
                 data["binnen_vandaag"] += 1
-            # 4. Volgorde: huidige leadscore, dan de werklijst, dan wie het eerst binnenkwam.
+            # 5. Volgorde: huidige leadscore, dan de werklijst, dan wie het eerst binnenkwam.
             volgorde = {r["id"]: i for i, r in enumerate(top)}
             nu_lead = {r["id"]: huidig(r["lead"], r["id"]) for r in top}
             top.sort(key=lambda r: (-int(nu_lead[r["id"]].get("leadscore") or 0),
@@ -317,10 +344,15 @@ class Top:
                 self.verrijker.meld([r["id"] for r in top], verrijkt)
             except Exception as fout:  # noqa: BLE001 - de top komt toch
                 self.log(f"LET OP: verrijking van de top 20 niet gemeld ({type(fout).__name__})", flush=True)
+        in_beeld = [r for r in top if punten(nu_lead[r["id"]]) >= ins["aanleveren"]]
         return {
-            "ids": [r["id"] for r in top],
+            "ids": [r["id"] for r in in_beeld],
             "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **nu_lead[r["id"]],
-                     "eigendom": regels.get(r["id"]), "verrijkt": r["id"] in verrijkt} for r in top],
+                     "eigendom": regels.get(r["id"]), "verrijkt": r["id"] in verrijkt} for r in in_beeld],
+            "in_onderzoek": len(top) - len(in_beeld),
+            # "" = loopt; anders waarom het nu stilligt (topverrijking.Verrijker.wacht, of 'uit' zonder verrijker)
+            "onderzoek_wacht": self.verrijker.wacht() if self.verrijker is not None else "uit",
+            "aanleveren": ins["aanleveren"],
             "nog_vandaag": max(0, ins["per_dag"] - data["binnen_vandaag"]),
             "binnen_vandaag": data["binnen_vandaag"],
             "grootte": ins["grootte"],

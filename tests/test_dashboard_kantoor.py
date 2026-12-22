@@ -471,13 +471,13 @@ class EchteDelftCijfers(unittest.TestCase):
         self.assertEqual(k["gebied"], "Delft")
         self.assertEqual(k["ingest"]["vbo"], 61993)
         self.assertEqual(k["selectie"]["panden"], 24008)
-        self.assertEqual(k["selectie"]["a_e"], 2346)
-        self.assertEqual(k["selectie"]["werklijst"], 2)  # VA-108: v1.1-score, Delft zonder labels
+        self.assertEqual(k["selectie"]["a_e"], 975)
+        self.assertEqual(k["selectie"]["werklijst"], 0)  # Delft zonder labels en Kadaster: niemand haalt de 55
         self.assertEqual(k["selectie"]["werklijst"], int(payload["kpi"][3]["v"].replace(".", "")))
         self.assertEqual(k["controle"]["totaal"], len(payload["leads"]))
         self.assertEqual(k["ingest"]["bron"], payload["bron"])
         # De regels zoals Levrai ze op de pagina leest.
-        self.assertEqual(k["tekst"]["selectie"]["bel"], "2 op de werklijst: onder de gebruikelijke 200–500")
+        self.assertEqual(k["tekst"]["selectie"]["bel"], "0 op de werklijst: onder de gebruikelijke 200–500")
         self.assertEqual(k["tekst"]["verrijking"]["bel"], "Geen extra bron actief")
         self.assertEqual(k["tekst"]["controle"]["bel"],
                          f"{len(payload['leads'])} panden wachten op visuele controle")
@@ -503,16 +503,15 @@ class EchteNederlandCijfers(unittest.TestCase):
         self.assertEqual([int(k["v"].replace(".", "")) for k in kpi],
                          [t["vbo"], t["panden"], t["a_e"], t["geschikt"]])
         self.assertEqual(kpi[1]["h"], f"{bd.nl_getal(t['uitgesloten'])} uitgesloten")
-        self.assertEqual(kpi[3]["l"], f"Geschikt · score ≥ {t['drempel']}")
-        self.assertEqual(kpi[3]["h"], f"{bd.nl_getal(t['geschikt_25'])} in de {t['aantal_grote_gemeenten']} "
-                                      f"grootste gemeenten · {bd.nl_getal(t['geschikt_overig'])} elders")
+        self.assertEqual(kpi[3]["l"], f"Kandidaten · score ≥ {t['drempel']}")
+        self.assertEqual(kpi[3]["h"], f"{bd.nl_getal(t['geschikt_hoogste'])} in steden met de hoogste prioriteit · "
+                                      f"{bd.nl_getal(t['geschikt_secundair'])} secundair")
         self.assertNotIn("dekking", kpi[0]["h"])  # Lumi: geen dekkingspercentage tegen de WFS
         self.assertEqual({c["k"]: c["n"] for c in self.payload["cats"]}, t["categorieen"])
         feiten = {f["k"]: f["val"] for f in self.payload["facts"]}
         self.assertNotIn("Panden op de werklijst", feiten)  # Ayman 11-17: het totaal staat er niet meer
-        self.assertEqual(feiten[f"Uit de {t['aantal_grote_gemeenten']} grootste gemeenten"],
-                         bd.nl_getal(t["werklijst_25"]))
-        self.assertEqual(feiten["Elders in Nederland"], bd.nl_getal(t["werklijst_overig"]))
+        self.assertEqual(feiten["In steden met de hoogste prioriteit"], bd.nl_getal(t["werklijst_hoogste"]))
+        self.assertEqual(feiten["In secundaire steden"], bd.nl_getal(t["werklijst_secundair"]))
         self.assertNotIn("Oudste pand", feiten)
         self.assertNotIn("Bron-snapshot", feiten)
 
@@ -520,8 +519,8 @@ class EchteNederlandCijfers(unittest.TestCase):
         leads, t = self.payload["leads"], self.t
         self.assertEqual(len(leads), t["werklijst"])
         meta = self.payload["koppen"]["werklijst.meta"]
-        self.assertEqual(meta, f"{t['werklijst']} panden · {t['werklijst_25']} uit de "
-                               f"{t['aantal_grote_gemeenten']} grootste gemeenten · {t['werklijst_overig']} elders")
+        self.assertEqual(meta, f"{t['werklijst']} kandidaten · {t['werklijst_hoogste']} in steden met de hoogste "
+                               f"prioriteit · {t['werklijst_secundair']} secundair")
         self.assertEqual(sum(o["aantal"] for g in self.payload["filter"]["groepen"] for o in g["opties"]),
                          len(leads))
 
@@ -542,9 +541,9 @@ class KantoorLandelijk(unittest.TestCase):
     """Lumi's kopij VA-39 voor het kantoor, op handgemaakte totalen van de eerste landelijke run."""
 
     T = {"vbo": 9998456, "panden": 6568913, "uitgesloten": 475372, "a_e": 441997,
-         "categorieen": {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5}, "geschikt": 263319, "geschikt_25": 139846,
-         "geschikt_overig": 123473, "werklijst": 500, "werklijst_25": 450, "werklijst_overig": 50,
-         "drempel": 8, "maand": "2026-11", "aantal_grote_gemeenten": 25}
+         "categorieen": {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5}, "geschikt": 263319, "geschikt_hoogste": 139846,
+         "geschikt_secundair": 123473, "werklijst": 500, "werklijst_hoogste": 450, "werklijst_secundair": 50,
+         "drempel": 8, "aanleveren": 20, "maand": "2026-11", "steden_hoogste": 10, "steden_secundair": 11}
 
     def test_lumis_regels(self):
         bron = [{"woonplaats": "Nederland", "bestand": "bag_nl_2026-11-01.sqlite", "ophaaldatum": "2026-11-01"}]
@@ -564,9 +563,10 @@ class KantoorLandelijk(unittest.TestCase):
                          "Selectie groepeert de verblijfsobjecten per BAG-pand, sluit panden uit die buiten de "
                          "briefing vallen, deelt de rest in categorie A–E in en geeft elk pand een leadscore. "
                          "Van de 6.568.913 panden in Nederland vallen er 441.997 in A–E; 263.319 halen score 8 "
-                         "of hoger. Daaruit komen de 500 hoogst scorende op de werklijst: 450 uit de 25 "
-                         "gemeenten met de meeste inwoners (CBS) en 50 elders in Nederland. Bij gelijke score "
-                         "beslist een loting die de hele maand gelijk blijft.")
+                         "of hoger. Daaruit komen de 500 hoogst scorende als kandidaat op de werklijst: 450 in de "
+                         "10 steden met de hoogste prioriteit en 50 in de 11 secundaire steden. Bij gelijke score "
+                         "beslist een loting die de hele maand gelijk blijft. Een kandidaat is pas een lead bij 20 "
+                         "punten of meer; daarvoor telt meestal de eigendomsduur van het Kadaster mee.")
         self.assertEqual(tk["controle"]["bel"], "500 panden wachten op visuele controle")
         self.assertTrue(tk["controle"]["uitleg"].startswith(
             "Controle zet de 500 panden van de werklijst klaar voor je visuele controle."))

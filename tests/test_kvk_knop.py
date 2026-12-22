@@ -18,7 +18,7 @@ import betaald  # noqa: E402
 import build_dashboard  # noqa: E402
 from bronnen import kvk  # noqa: E402
 
-PAND = "0503100000026198"  # Hippolytusbuurt 1, Delft: staat in output/
+PAND = "0503100000020062"  # Achterom 59A, Delft: staat in output/
 
 
 def antwoord(*namen):

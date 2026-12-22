@@ -160,7 +160,7 @@ class Gebouwd(unittest.TestCase):
     def test_geen_cijfer_verandert(self):
         p = payload_uit(self.html)
         self.assertEqual([k["v"] for k in p["kpi"]], ["9.998.456", "6.568.913", "441.997", "263.319"])
-        self.assertTrue(p["koppen"]["werklijst.meta"].startswith("2 panden"))
+        self.assertTrue(p["koppen"]["werklijst.meta"].startswith("2 kandidaten"))
         t = bd.TEMPLATE
         kantoor = t[t.index("const PK = (() => {"):]
         kaart = t[t.index("/* ============================ LANDKAART (VA-85)"):t.index("/* ===================== einde LANDKAART")]

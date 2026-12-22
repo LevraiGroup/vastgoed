@@ -139,10 +139,10 @@ class DelftAugustusViaSqlite(unittest.TestCase):
         actief = [p for p in self.sqlite if not p["uitgesloten"]]
         in_cat = [p for p in actief if p["categorieen"]]
         self.assertEqual(sum(p["aantal_vbo"] for p in self.sqlite), 61993)
-        self.assertEqual(len(self.sqlite) - len(actief), 1314)
-        self.assertEqual(len(in_cat), 2346)
+        self.assertEqual(len(self.sqlite) - len(actief), 4090)
+        self.assertEqual(len(in_cat), 975)
         drempel = self.cfg["drempels"]["score_min_voor_werklijst"]
-        self.assertEqual(sum(1 for p in actief if p["leadscore"] >= drempel), 2)  # VA-108: v1.1-score, drempel 40
+        self.assertEqual(sum(1 for p in actief if p["leadscore"] >= drempel), 0)  # zonder label en Kadaster hoogstens 40
 
     def test_mastervolgorde_gelijk(self):
         def master(panden):

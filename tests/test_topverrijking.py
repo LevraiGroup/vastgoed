@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import betaald  # noqa: E402
 import bewaard  # noqa: E402
+import eigendom  # noqa: E402
 import serve  # noqa: E402
 import top20  # noqa: E402
 import topverrijking  # noqa: E402
@@ -31,7 +32,7 @@ MAANDAG = utc(2026, 12, 14, 9, 0)       # 2026-W51
 
 def werklijst(output: Path, scores: list[int]) -> list[str]:
     rijen = [KOP] + [f"LEV-{pid(i)};{pid(i)};Straat {i}, 1011AB Amsterdam;Amsterdam;{s};C;40;"
-                                f"Eigendom langer dan 15 jaar | Renovatiepotentie;2026-11-01;https://x"
+                                f"{eigendom.LABEL} | Renovatiebehoefte;2026-11-01;https://x"
                      for i, s in enumerate(scores, start=1)]
     (output / "werklijst_nederland_2026-11.csv").write_text("\n".join(rijen) + "\n", encoding="utf-8-sig")
     return [pid(i) for i in range(1, len(scores) + 1)]
@@ -124,8 +125,8 @@ class EenKeerPerLead(Basis):
         s = self.ronde()
         self.assertEqual([r["verrijkt"] for r in s["top"]], [True] * 20)
         self.assertEqual(len(self.nep.urls), 20)                   # nooit opnieuw gekocht
-        # VA-111: de verkoop van 1998 is meer dan 15 jaar geleden: +10, geverifieerd
-        self.assertEqual({(r["eigendom"]["verdiend"], r["eigendom"]["zekerheid"]) for r in s["top"]}, {(10, "geverifieerd")})
+        # VA-111: de verkoop van 1998 is 28 jaar geleden: +11 (trap 20 tot en met 30 jaar), geverifieerd
+        self.assertEqual({(r["eigendom"]["verdiend"], r["eigendom"]["zekerheid"]) for r in s["top"]}, {(11, "geverifieerd")})
         self.assertEqual(s["top"][0]["leadscore"], 100)
 
     def test_nooit_voor_een_lead_buiten_de_top(self):
@@ -175,8 +176,17 @@ class HoogstensTwintigPerDag(Basis):
         self.assertEqual(len(self.nep.urls), 20)                   # de top is leeg, vandaag komt er niemand meer bij
         self.klok.t = VRIJDAG
         s = self.ronde()
-        self.assertEqual(len(s["ids"]), 20)
-        self.assertEqual(len(self.nep.urls), 40)
+        self.assertEqual((len(s["ids"]), s["in_onderzoek"], s["onderzoek_wacht"]), (6, 14, ""))   # 75 t/m 70; 69 t/m 56
+        self.assertEqual(len(self.nep.urls), 40)                   # ook wie nog in onderzoek is, wordt opgezocht
+        s = self.ronde()                                           # +11: 59 en hoger is nu 70 of meer
+        self.assertEqual((len(s["ids"]), s["in_onderzoek"], s["nog_vandaag"]), (17, 0, 0))
+        self.assertEqual(min(r["leadscore"] for r in s["top"]), 70)
+        self.ronde()
+        self.assertEqual(len(self.nep.urls), 40)                   # de drie afvallers maken vandaag geen nieuwe koop
+        self.klok.t = VRIJDAG + 86400
+        s = self.ronde()
+        self.assertEqual((len(s["ids"]), s["in_onderzoek"]), (17, 1))   # morgen de laatste kandidaat boven de 55
+        self.assertTrue(set(self.ids[37:40]).isdisjoint(p["bag_pand_id"] for p in self.posten()[40:]))
 
 
 class Weekplafond(Basis):
@@ -190,11 +200,13 @@ class Weekplafond(Basis):
         self.assertEqual(len(self.nep.urls), 4)                    # geen andere lead in de plaats
         self.assertEqual([r["verrijkt"] for r in s["top"]].count(False), 16)
         self.assertEqual(sum(1 for r in self.log if "weekplafond bereikt" in r), 1)
+        self.assertEqual(s["onderzoek_wacht"], "week")
         self.klok.t = VRIJDAG
         self.ronde()
         self.assertEqual(len(self.nep.urls), 4)                    # nog dezelfde week
         self.klok.t = MAANDAG
         s = self.ronde()
+        self.assertEqual(s["onderzoek_wacht"], "")
         self.assertEqual(len(self.nep.urls), 8)                    # de nieuwe week: de volgende vier
         self.assertEqual([r["verrijkt"] for r in self.top.stand()["top"]].count(True), 8)
 
@@ -220,7 +232,7 @@ class Mislukt(Basis):
     def test_sleutel_geweigerd_zet_alles_stil_tot_morgen(self):
         self.nep.reactie = (401, b"")
         self.ronde()
-        self.ronde()
+        self.assertEqual(self.ronde()["onderzoek_wacht"], "morgen")
         self.assertEqual(len(self.nep.urls), 1)                    # niet nog 19 keer 45 cent voor dezelfde fout
         self.klok.t = VRIJDAG
         self.ronde()
@@ -229,13 +241,13 @@ class Mislukt(Basis):
     def test_zonder_sleutel_niets_en_een_logregel(self):
         self.bewaker._omgeving = {k: v for k, v in self.bewaker._omgeving.items() if k != "KADASTER_KOOPSOM_KEY"}
         self.ronde()
-        self.ronde()
+        self.assertEqual(self.ronde()["onderzoek_wacht"], "uit")   # de pagina zegt dat opzoeken niet aan staat
         self.assertEqual((self.nep.urls, self.posten()), ([], []))
         self.assertEqual(sum(1 for r in self.log if "tot morgen stil" in r), 1)
 
 
 class GeenVerkoopBekend(Basis):
-    def test_404_is_bewaard_verrijkt_en_plus_10(self):
+    def test_404_is_bewaard_verrijkt_en_de_hoogste_trap(self):
         self.nep.reactie = (404, b"")
         s = self.ronde()
         s = self.ronde()
@@ -243,7 +255,7 @@ class GeenVerkoopBekend(Basis):
         eerste = s["top"][0]
         self.assertTrue(eerste["verrijkt"])
         self.assertEqual((eerste["eigendom"]["verdiend"], eerste["eigendom"]["detail"]),
-                         (10, "geen verkoop bekend sinds 1993 (Kadaster)"))
+                         (15, "geen verkoop bekend sinds 1993 (Kadaster)"))
 
 
 class Achtergrond(Basis):

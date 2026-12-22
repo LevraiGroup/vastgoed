@@ -319,16 +319,17 @@ class MenuLandelijk(unittest.TestCase):
         self.assertIs(bd.menu_voor("proefresultaat"), bd.MENU)
 
     def test_landelijke_koppen(self):
-        k = bd.koppen("Nederland", 8, 500, {"maand": "november 2026", "n_groot": "450", "n_rest": "50",
-                                            "aantal": "25", "n_ae": "441.997"})
+        k = bd.koppen("Nederland", 8, 500, {"maand": "november 2026", "n_hoogste": "450", "n_secundair": "50",
+                                            "aanleveren": "20", "n_ae": "441.997"})
         self.assertEqual(k["voorraad.titel"], "Voorraad en werklijst")
         self.assertEqual(k["voorraad.zin"], "Hoeveel van de 441.997 panden in elke categorie A–E vallen, en wat "
                                             "de 500 panden op de werklijst van deze maand kenmerkt.")
         self.assertEqual(k["kerncijfers.titel"], "Nederland in vier cijfers")
         self.assertEqual(k["werklijst.titel"], "Werklijst november 2026")
-        self.assertEqual(k["werklijst.zin"], "De 500 hoogst scorende panden van Nederland, klaar voor je "
-                                             "visuele controle. Open een pand voor alle gegevens.")
-        self.assertEqual(k["werklijst.meta"], "500 panden · 450 uit de 25 grootste gemeenten · 50 elders")
+        self.assertEqual(k["werklijst.zin"], "De 500 hoogst scorende kandidaten in de steden van Levrai. Een "
+                                             "kandidaat is pas een lead bij 20 punten of meer. Open een pand voor "
+                                             "alle gegevens.")
+        self.assertEqual(k["werklijst.meta"], "500 kandidaten · 450 in steden met de hoogste prioriteit · 50 secundair")
         self.assertFalse([s for s in k if s.startswith("proefresultaat.")])
         for t in bd.KOP_TEKST_LANDELIJK.values():
             self.assertNotRegex(t.lower(), r"snapshot")
