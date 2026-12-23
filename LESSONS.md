@@ -234,6 +234,8 @@ struck through with the reason, never deleted.
 - **The register keeps every pand in one werklijst only, so a kandidaat that was not looked up in his month would never
   return.** The GitHub run cannot know who was looked up (the answers are on the Railway volume), so the server's top
   takes the older lists after the newest one, back to `score.formule_vanaf`. *(2026-12-22, Claude)*
-- **The date in PDOK's feed is not the date inside the GeoPackage (December 2026: feed 12-08, `last_change` 12-01).** The
-  repo only remembered the inside date, so a runner with an empty disk would have fetched the same 7,8 GB every night of
-  the month. `output/nachtstatus.json` now keeps the feed's date and length (`--gezien`). *(2026-12-22, Claude)*
+- **PDOK's feed holds three `<updated>` dates: the feed's own, the GeoPackage's and the Zip's. Read the one in the
+  GeoPackage's entry.** In December 2026 the feed and the Zip said 12-08 and the GeoPackage 12-01, the same as its
+  `last_change`; Claude mixed them up and reported a bug that was not there. The safeguard built for it stays: the
+  nightly status keeps the entry's date and length (`--gezien`), so a file is never fetched twice even if PDOK dates it
+  later than its content. *(2026-12-23, Claude)*

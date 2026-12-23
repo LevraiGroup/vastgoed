@@ -224,8 +224,8 @@ tijd) vooraan:
 - `LET OP` — de nacht is wel gepubliceerd, maar er is iets om naar te kijken (een dekkingstekort, een
   overgeslagen stap, een push die één keer opnieuw moest).
 
-**Dezelfde GeoPackage nooit twee keer.** De datum in de feed kan later zijn dan die in het bestand zelf (december
-2026: 8 en 1 december). Het statusbestand onthoudt daarom datum en lengte uit de feed van de laatste gepubliceerde
+**Dezelfde GeoPackage nooit twee keer.** De datum in de feed kan later zijn dan die in het bestand zelf (een
+voorzorg; in december 2026 waren ze gelijk). Het statusbestand onthoudt daarom datum en lengte uit de feed van de laatste gepubliceerde
 nacht (`feed_datum`, `feed_lengte`), en `nacht.py` geeft die als `--gezien` mee. Zijn beide gelijk, dan is het
 hetzelfde bestand en wordt er niets opgehaald.
 

@@ -210,7 +210,7 @@ class Download(unittest.TestCase):
         self.assertEqual(self.inhoud(), ["bag-light_2026-12-01.gpkg"])
 
     def test_feed_later_gedateerd_dan_het_bestand_downloadt_maar_een_keer(self):
-        # December 2026: de feed zegt 8 december, het bestand zelf 1 december.
+        # Verzonnen geval: de feed zegt 8 december, het bestand zelf 1 december.
         self.oud.unlink()   # GitHub Actions: elke nacht een lege schijf
         self.server.zet_feed("2026-12-08T00:00:00Z")
         r, code = go.controleer(self.server.url + "/bag.xml", self.bron, 0, timeout=10, gebouwd="2026-11-01",

@@ -233,7 +233,7 @@ def controleer(feed_url: str, bron: Path, min_vrij_gb: float, timeout: float = 6
     bronmap; dan geldt 'gebouwd' als het nieuwste bestand, zodat niet elke nacht 7,8 GB binnenkomt.
 
     'gezien' (JJJJ-MM-DD/bytes) is de datum en de lengte in de feed die een eerdere nacht al heeft verwerkt. De datum
-    in de feed kan later zijn dan die in het bestand zelf (december 2026: feed 8 december, last_change 1 december); met
+    in de feed kan later zijn dan die in het bestand zelf (een voorzorg; in december 2026 waren ze gelijk); met
     alleen 'gebouwd' zou hetzelfde bestand elke nacht opnieuw binnenkomen. De lengte hoort erbij omdat PDOK de feed
     soms bijwerkt vóór het bestand: komt het echte bestand later, dan is de lengte anders en telt het als nieuw.
 
