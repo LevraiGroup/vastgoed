@@ -239,3 +239,8 @@ struck through with the reason, never deleted.
   `last_change`; Claude mixed them up and reported a bug that was not there. The safeguard built for it stays: the
   nightly status keeps the entry's date and length (`--gezien`), so a file is never fetched twice even if PDOK dates it
   later than its content. *(2026-12-23, Claude)*
+- **Rehearse the nightly test step exactly as `nacht.py` runs it: on Linux, `python -m unittest discover tests` in one process,
+  in a folder called `VASTGOED-nacht`.** Module by module everything was green; in the first night that got that far
+  (2026-12-23, after a 93-minute download) four tests failed only because of the setting. A test that needs to know
+  where it runs, two nights inside one second, and `ru_maxrss`, which on Linux carries the peak of the parent process
+  (use `VmHWM` from `/proc/self/status`). *(2026-12-23, Claude)*

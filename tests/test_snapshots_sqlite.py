@@ -498,6 +498,10 @@ def piek_bytes():
         if not k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(teller), teller.cb):
             raise ctypes.WinError()
         return teller.piek
+    if sys.platform.startswith("linux"):
+        # Niet ru_maxrss: dat neemt op Linux de piek van het ouderproces mee, en dat is hier de hele testsuite.
+        with open("/proc/self/status", encoding="ascii") as status:
+            return next(int(r.split()[1]) * 1024 for r in status if r.startswith("VmHWM:"))
     import resource
     factor = 1 if sys.platform == "darwin" else 1024
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * factor

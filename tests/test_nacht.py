@@ -232,6 +232,8 @@ class Nacht(unittest.TestCase):
     def test_de_volgende_nacht_weet_welke_feed_al_verwerkt_is(self):
         self.gedrag[nacht.STAP_GPKG]["resultaat"].update(feed_datum="2026-12-08", feed_lengte=7834460160)
         self.assertEqual(self.draai(), 0, self.uitvoer)
+        # Anders is het statusbestand gelijk als beide nachten in dezelfde seconde vallen, en is er niets te publiceren.
+        self.gedrag[nacht.STAP_CONTROLE]["resultaat"]["waarschuwing"] = "tweede nacht"
         self.assertEqual(self.draai(), 0, self.uitvoer)
         eerste, tweede = (r["args"].get("--gezien") for r in map(json.loads, self.spoor.read_text(encoding="utf-8").splitlines())
                           if r["stap"] == nacht.STAP_GPKG)
@@ -399,8 +401,11 @@ class Nacht(unittest.TestCase):
 class Instellingen(unittest.TestCase):
     def test_config_in_git_is_compleet(self):
         from selectie import load_config
-        ins = nacht.instellingen(load_config())
-        self.assertNotEqual(ins["checkout"], PROJECT.resolve())
+        # Gezien vanuit de werkmap van het team. Niet vanuit PROJECT: de nacht draait deze test in zijn eigen checkout,
+        # en daar wijst ../VASTGOED-nacht naar zichzelf (eerste nacht die zover kwam: 2026-12-23).
+        werkmap = PROJECT.resolve().parent / "VASTGOED"
+        ins = nacht.instellingen(load_config(), werkmap)
+        self.assertNotEqual(ins["checkout"], werkmap)
         self.assertNotIn("@", ins["remote_url"], "nooit een inlog in de URL")
 
     def test_ontbrekende_sleutel(self):
