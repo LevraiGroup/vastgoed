@@ -1,16 +1,16 @@
 {
-  "nacht": "2026-12-23",
-  "bijgewerkt_om": "2026-12-24T02:41:01+01:00",
+  "nacht": "2026-12-24",
+  "bijgewerkt_om": "2026-12-24T08:15:30+01:00",
   "geopackage": {
-    "laatst_geslaagd_om": "2026-12-23T22:11:58+00:00",
-    "uitkomst": "gedownload",
-    "melding": "Nieuwe GeoPackage binnen: bag-light_2026-12-01.gpkg (7.834.460.160 bytes).",
+    "laatst_geslaagd_om": "2026-12-24T07:14:24+00:00",
+    "uitkomst": "geen_nieuwere",
+    "melding": "Geen nieuwere GeoPackage: PDOK meldt 2026-12-01, het nieuwste gebouwde maand is die van 2026-12-01 (--gebouwd). Niets gedownload.",
     "feed_datum": "2026-12-01",
     "feed_lengte": 7834460160,
-    "nieuwste_op_schijf": "2026-12-01"
+    "nieuwste_op_schijf": null
   },
   "werklijstcontrole": {
-    "laatst_geslaagd_om": "2026-12-24T02:39:30+01:00",
+    "laatst_geslaagd_om": "2026-12-24T08:14:25+01:00",
     "uitkomst": "gecontroleerd",
     "melding": "Alle 500 panden gecontroleerd.",
     "werklijst": "werklijst_nederland_2026-12.csv",
@@ -29,9 +29,9 @@
     "bestand": "output/controle/wijzigingen_nederland_2026-12.csv"
   },
   "maandrun": {
-    "uitkomst": "gebouwd",
-    "melding": "Maandrun klaar: werklijst_nederland_2026-12.csv, proefresultaat_20_nederland.csv en design/index.html gebouwd uit bag-light_2026-12-01.gpkg.",
-    "werklijst": "werklijst_nederland_2026-12.csv"
+    "uitkomst": "niets_te_doen",
+    "melding": "Geen bag-light_<datum>.gpkg in /home/runner/work/_temp/data/bron. Niets gedaan.",
+    "werklijst": null
   },
   "dekking": {
     "snapshot": "bag_nl_2026-12-01.sqlite",
