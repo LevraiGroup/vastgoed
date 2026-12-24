@@ -1,0 +1,44 @@
+{
+  "nacht": "2026-12-23",
+  "bijgewerkt_om": "2026-12-24T02:41:01+01:00",
+  "geopackage": {
+    "laatst_geslaagd_om": "2026-12-23T22:11:58+00:00",
+    "uitkomst": "gedownload",
+    "melding": "Nieuwe GeoPackage binnen: bag-light_2026-12-01.gpkg (7.834.460.160 bytes).",
+    "feed_datum": "2026-12-01",
+    "feed_lengte": 7834460160,
+    "nieuwste_op_schijf": "2026-12-01"
+  },
+  "werklijstcontrole": {
+    "laatst_geslaagd_om": "2026-12-24T02:39:30+01:00",
+    "uitkomst": "gecontroleerd",
+    "melding": "Alle 500 panden gecontroleerd.",
+    "werklijst": "werklijst_nederland_2026-12.csv",
+    "panden": 500,
+    "gecontroleerd": 500,
+    "niet_gecontroleerd": 0,
+    "verschillen_per_soort": {
+      "pand_gesloopt": 0,
+      "pand_buiten_gebruik": 0,
+      "pand_niet_gevonden": 0,
+      "pandstatus": 0,
+      "vbo_erbij": 0,
+      "vbo_weg": 0,
+      "vbo_status": 0
+    },
+    "bestand": "output/controle/wijzigingen_nederland_2026-12.csv"
+  },
+  "maandrun": {
+    "uitkomst": "gebouwd",
+    "melding": "Maandrun klaar: werklijst_nederland_2026-12.csv, proefresultaat_20_nederland.csv en design/index.html gebouwd uit bag-light_2026-12-01.gpkg.",
+    "werklijst": "werklijst_nederland_2026-12.csv"
+  },
+  "dekking": {
+    "snapshot": "bag_nl_2026-12-01.sqlite",
+    "verwacht": 10005462,
+    "geschreven": 10005462,
+    "ontbreekt": 0,
+    "tekst": null
+  },
+  "waarschuwingen": []
+}
