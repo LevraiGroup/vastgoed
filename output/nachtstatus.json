@@ -1,8 +1,8 @@
 {
-  "nacht": "2026-12-28",
-  "bijgewerkt_om": "2026-12-28T08:55:13+01:00",
+  "nacht": "2026-12-29",
+  "bijgewerkt_om": "2026-12-29T09:01:03+01:00",
   "geopackage": {
-    "laatst_geslaagd_om": "2026-12-28T07:53:56+00:00",
+    "laatst_geslaagd_om": "2026-12-29T07:59:42+00:00",
     "uitkomst": "geen_nieuwere",
     "melding": "Geen nieuwere GeoPackage: PDOK meldt 2026-12-01, het nieuwste gebouwde maand is die van 2026-12-01 (--gebouwd). Niets gedownload.",
     "feed_datum": "2026-12-01",
@@ -10,7 +10,7 @@
     "nieuwste_op_schijf": null
   },
   "werklijstcontrole": {
-    "laatst_geslaagd_om": "2026-12-28T08:53:57+01:00",
+    "laatst_geslaagd_om": "2026-12-29T08:59:43+01:00",
     "uitkomst": "gecontroleerd",
     "melding": "Alle 500 panden gecontroleerd.",
     "werklijst": "werklijst_nederland_2026-12.csv",
