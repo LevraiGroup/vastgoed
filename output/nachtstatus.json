@@ -1,19 +1,19 @@
 {
-  "nacht": "2026-12-31",
-  "bijgewerkt_om": "2026-12-31T08:48:57+01:00",
+  "nacht": "2027-01-01",
+  "bijgewerkt_om": "2027-01-01T11:50:36+01:00",
   "geopackage": {
-    "laatst_geslaagd_om": "2026-12-31T07:48:01+00:00",
-    "uitkomst": "geen_nieuwere",
-    "melding": "Geen nieuwere GeoPackage: PDOK meldt 2026-12-01, het nieuwste gebouwde maand is die van 2026-12-01 (--gebouwd). Niets gedownload.",
-    "feed_datum": "2026-12-01",
-    "feed_lengte": 7834460160,
-    "nieuwste_op_schijf": null
+    "laatst_geslaagd_om": "2027-01-01T07:59:17+00:00",
+    "uitkomst": "gedownload",
+    "melding": "Nieuwe GeoPackage binnen: bag-light_2027-01-01.gpkg (7.841.353.728 bytes).",
+    "feed_datum": "2027-01-01",
+    "feed_lengte": 7841353728,
+    "nieuwste_op_schijf": "2027-01-01"
   },
   "werklijstcontrole": {
-    "laatst_geslaagd_om": "2026-12-31T08:48:02+01:00",
+    "laatst_geslaagd_om": "2027-01-01T11:49:13+01:00",
     "uitkomst": "gecontroleerd",
     "melding": "Alle 500 panden gecontroleerd.",
-    "werklijst": "werklijst_nederland_2026-12.csv",
+    "werklijst": "werklijst_nederland_2027-01.csv",
     "panden": 500,
     "gecontroleerd": 500,
     "niet_gecontroleerd": 0,
@@ -26,17 +26,17 @@
       "vbo_weg": 0,
       "vbo_status": 0
     },
-    "bestand": "output/controle/wijzigingen_nederland_2026-12.csv"
+    "bestand": "output/controle/wijzigingen_nederland_2027-01.csv"
   },
   "maandrun": {
-    "uitkomst": "niets_te_doen",
-    "melding": "Geen bag-light_<datum>.gpkg in /home/runner/work/_temp/data/bron. Niets gedaan.",
-    "werklijst": null
+    "uitkomst": "gebouwd",
+    "melding": "Maandrun klaar: werklijst_nederland_2027-01.csv, proefresultaat_20_nederland.csv en design/index.html gebouwd uit bag-light_2027-01-01.gpkg.",
+    "werklijst": "werklijst_nederland_2027-01.csv"
   },
   "dekking": {
-    "snapshot": "bag_nl_2026-12-01.sqlite",
-    "verwacht": 10005462,
-    "geschreven": 10005462,
+    "snapshot": "bag_nl_2027-01-01.sqlite",
+    "verwacht": 10011116,
+    "geschreven": 10011116,
     "ontbreekt": 0,
     "tekst": null
   },
