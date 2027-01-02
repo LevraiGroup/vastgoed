@@ -301,11 +301,11 @@ class Doorschuiven(Basis):
 
     def test_wie_al_onderzocht_of_behandeld_was_schuift_niet_door(self):
         self.zet(self.nov[2], "verborgen", sinds="2026-10-01T09:00:00.000Z")   # verlopen, maar wel bekeken
-        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, {self.nov[1]}, True)):
+        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, {self.nov[1]}, True, {}, {})):
             self.assertEqual(self.top().stand()["ids"], [*self.dec, self.nov[0]])
 
     def test_antwoorden_onleesbaar_dan_schuift_er_niemand_door(self):
-        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, set(), False)):
+        with mock.patch.object(top20.Top, "_eigendom", return_value=({}, set(), False, {}, {})):
             self.assertEqual(self.top().stand()["ids"], [])
 
     def test_een_pand_in_twee_lijsten_telt_een_keer_met_de_nieuwste_gegevens(self):

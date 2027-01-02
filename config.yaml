@@ -181,6 +181,8 @@ score:
   locatie: {hoogste: 25, secundair: 19}
   leegstand: 20
   leegstand_bag_telt: true        # BAG 'buiten gebruik' telt als leegstand, gemarkeerd als indicatief
+  leegstand_kvk: 10               # winkel of kantoor zonder ingeschreven bedrijf (KVK): de helft, want het zegt niets over de woning
+                                  # erboven. Telt op de server (leegstand.py); 0 = uit. Ons voorstel van 2027-01-02, Levrai mag het wijzigen
   eigendom:                       # jaren sinds de laatste overdracht (Kadaster Koopsom, per pand opgezocht: eigendom.py)
     - {langer_dan: 30, punten: 15}
     - {langer_dan: 20, punten: 11}
@@ -243,16 +245,23 @@ bronnen:
     api_key: ""                 # alleen voor verrijk.py per adres; blijft leeg in git. De bulk gebruikt EP_ONLINE_API_KEY
     max_bevragingen: 2000       # veiligheidsplafond per run in API-modus
 
+  leegstandvergunning:          # officiële bekendmakingen van gemeenten (overheid.nl), gratis en zonder sleutel: leegstandvergunning.py
+    actief: true                # telt als leegstand, gemarkeerd als indicatief; ontbreekt het bestand van de maand, dan LET OP en onbekend
+    map: "data/bekendmakingen"  # leegstandvergunning_<snapshotdatum>.json; relatief volgt VASTGOED_DATA
+    maanden: 12                 # alleen bekendmakingen van de laatste zoveel maanden voor de snapshot
+
 # === BETAALDE BRONNEN (VA-54) ======================================================
 # Opgezocht per pand met de knop op het dashboard, nooit in bulk. Alle betaalde bronnen samen
 # kosten hooguit 8000 cent per ISO-week (Ayman, 2026-12-10: "20 per dag, plafond €80"; was 5000, daarvoor 1500, daarvoor 200); dat plafond staat in betaald.py en
 # kan met VASTGOED_WEEKLIMIET_CENT alleen lager. Kosten = aantal bevragingen x prijs_cent.
-# prijs_cent: hele centen, minstens 1; een bron zonder geldige prijs wordt nooit aangeroepen.
+# prijs_cent: hele centen, minstens 1 (0 alleen samen met gratis: true); een bron zonder geldige prijs wordt nooit aangeroepen.
 # sleutel_variabele: de NAAM van de Railway-variabele met de sleutel. Nooit de sleutel zelf hier.
 betaalde_bronnen:
   kvk:
     naam: "KVK"
-    prijs_cent: 2               # per verschillende postcode + huisnummer (TOEKOMSTVERBETERINGEN.md item 1)
+    prijs_cent: 0               # KVK Zoeken kost € 0 per vraag, met een abonnement van € 6,55 per maand (developers.kvk.nl/pricing,
+                                # gelezen 2027-01-02; eerder stond hier 2)
+    gratis: true                # verplicht bij prijs 0, zodat een vergeten prijs nooit per ongeluk gratis wordt
     sleutel_variabele: KVK_API_KEY
   kadaster_koopsom:
     naam: "Kadaster Koopsom"

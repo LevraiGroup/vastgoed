@@ -244,3 +244,12 @@ struck through with the reason, never deleted.
   (2026-12-23, after a 93-minute download) four tests failed only because of the setting. A test that needs to know
   where it runs, two nights inside one second, and `ru_maxrss`, which on Linux carries the peak of the parent process
   (use `VmHWM` from `/proc/self/status`). *(2026-12-23, Claude)*
+- **No public source says per home whether it is vacant; permits under the Leegstandwet are the best free sign.** BAG "buiten
+  gebruik" covers 15 panden in all 21 cities; CBS has no addresses, grid operators publish per cluster of ten connections.
+  `repository.overheid.nl/sru` (open data, no key) has the permit notices with address, but only from municipalities that
+  publish them: Eindhoven, Tilburg, Nijmegen, hardly any in Amsterdam, Rotterdam, Den Haag or Utrecht. Of the panden in
+  the three werklijsten up to January 2027, none had one. *(2027-01-02, Claude)*
+- **Check a text filter against the newest real cases, not only the count.** The permit filter looked for "leegstand" and
+  missed "leegstaande", so the notice that ended an application (Tilburg, 2026-12-30) was skipped and the address still
+  counted as vacant. The title is also not the outcome: of 38 homes with a notice, three were refused or withdrawn, and only
+  the text of the notice said so. *(2027-01-02, Claude)*

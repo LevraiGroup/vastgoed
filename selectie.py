@@ -24,6 +24,8 @@ import yaml
 
 import energielabels
 from eigendom import LABEL as EIGENDOM_LABEL
+import leegstand
+import leegstandvergunning
 import snapshots
 from gebieden import slug
 
@@ -379,12 +381,16 @@ def criteria(pand: dict, cfg: dict) -> list[dict]:
                              {"hoogste": f"{plaats}: stad met de hoogste prioriteit",
                               "secundair": f"{plaats}: secundaire stad"}.get(rang, f"{plaats}: buiten de steden van Levrai")))
 
+    vergunning = pand.get("leegstandvergunning")   # leegstandvergunning.py: de gemeente maakte haar bekend
     if leegstaand(pand) and s["leegstand_bag_telt"]:
-        regels.append(_regel("leegstand", "Leegstand", s["leegstand"], s["leegstand"], "indicatief",
-                             "buiten gebruik volgens de BAG (indicatief)"))
-    else:
-        regels.append(_regel("leegstand", "Leegstand", s["leegstand"], 0, "onbekend",
-                             "leegstand niet bevestigd; de BAG toont geen feitelijke leegstand"))
+        regels.append(_regel(leegstand.SLEUTEL, leegstand.LABEL, s["leegstand"], s["leegstand"], "indicatief",
+                             leegstand.BAG_DETAIL))
+    elif vergunning:
+        regels.append(_regel(leegstand.SLEUTEL, leegstand.LABEL, s["leegstand"], s["leegstand"], "indicatief",
+                             leegstand.VERGUNNING_DETAIL[vergunning["soort"]].format(
+                                 datum=leegstand.voluit(vergunning["datum"]), gemeente=vergunning["gemeente"])))
+    else:   # KVK komt er op de server bij, voor een winkel of kantoor (leegstand.py)
+        regels.append(_regel(leegstand.SLEUTEL, leegstand.LABEL, s["leegstand"], 0, "onbekend", leegstand.GEEN_DETAIL))
 
     regels.append(_regel("eigendom", EIGENDOM_LABEL, hoogste_punten(s["eigendom"]), 0, "onbekend",
                          "bron nodig: Kadaster"))
@@ -528,10 +534,11 @@ def verwerk(
     panden = aggregeer(rows)
     verrijking = laad_verrijking(label)
     kort = lead_kort(label)
+    vergunningen = vergunningen_voor(gekozen, cfg)
     labels = labels_voor(gekozen, cfg)
     try:
         for pand in panden:
-            verwerk_pand(pand, cfg, verrijking, kort, peildatum[pand["bag_pand_id"]], labels)
+            verwerk_pand(pand, cfg, verrijking, kort, peildatum[pand["bag_pand_id"]], labels, vergunningen)
     finally:
         if labels:
             labels.sluit()
@@ -549,13 +556,22 @@ def labels_voor(gekozen: list[snapshots.Snapshot], cfg: dict) -> energielabels.L
         raise snapshots.SnapshotFout(str(fout)) from None
 
 
+def vergunningen_voor(gekozen: list[snapshots.Snapshot], cfg: dict) -> leegstandvergunning.Vergunningen | None:
+    """De leegstandvergunningen bij de nieuwste van deze snapshots. None als de bron uit staat of het bestand ontbreekt."""
+    try:
+        return leegstandvergunning.voor_datum(max(s.ophaaldatum for s in gekozen), cfg)
+    except leegstandvergunning.VergunningFout as fout:
+        raise snapshots.SnapshotFout(str(fout)) from None
+
+
 def lead_kort(label: str) -> str:
     """De twee letters in het lead-ID: 'DE' voor Delft."""
     return ("".join(c for c in label if c.isalnum())[:2] or "NL").upper()
 
 
 def verwerk_pand(pand: dict, cfg: dict, verrijking: dict, kort: str, datapeildatum: str,
-                 labels: energielabels.Labels | None = None) -> dict:
+                 labels: energielabels.Labels | None = None,
+                 vergunningen: leegstandvergunning.Vergunningen | None = None) -> dict:
     """Uitsluiten, categoriseren en scoren van één geaggregeerd pand (beide routes, VA-36)."""
     v = verrijking.get(pand["bag_pand_id"])
     if v:
@@ -563,6 +579,8 @@ def verwerk_pand(pand: dict, cfg: dict, verrijking: dict, kort: str, datapeildat
     pand["locatieprioriteit"] = locatieprioriteit(pand, cfg)
     if labels is not None and pand["locatieprioriteit"]:   # buiten de steden van Levrai valt een pand toch af
         pand.update(labels.voor(pand["bag_pand_id"]))  # VA-58: label en registratiedatum van de snapshot
+    if vergunningen is not None and pand["locatieprioriteit"]:
+        pand.update(vergunningen.voor(pand))
     pand["datapeildatum"] = datapeildatum  # vóór het scoren: telt_mee_vanaf kijkt naar de maand
     pand["uitsluitredenen"] = uitsluiten(pand, cfg)
     pand["uitgesloten"] = bool(pand["uitsluitredenen"])
@@ -610,15 +628,16 @@ def stroom_panden(
     eis_ophaaldatum(gekozen)
     verrijking = laad_verrijking(label)
     kort = kort or lead_kort(label)
+    vergunningen = vergunningen_voor(gekozen, cfg)
     labels = labels_voor(gekozen, cfg)
     try:
-        yield from _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels)
+        yield from _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels, vergunningen)
     finally:
         if labels:
             labels.sluit()
 
 
-def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels):
+def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels, vergunningen):
     def per_snapshot(i: int, snap: snapshots.Snapshot):
         for vbos in snapshots.stroom_per_pand(snap, woonplaats_id=woonplaats_id):
             yield vbos[0]["pandidentificatie"], i, vbos
@@ -628,13 +647,15 @@ def _stroom(gekozen, cfg, verrijking, kort, woonplaats_id, labels):
     # Gesorteerd op (pand-ID, snapshotnummer): gelijke panden komen achter elkaar, eerste snapshot eerst.
     for pand_id, i, rijen in heapq.merge(*stromen, key=lambda x: (x[0], x[1])):
         if pand_id != huidig and vbos:
-            yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels)
+            yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels,
+                               vergunningen)
             vbos = []
         if pand_id != huidig:
             huidig, eerste_i = pand_id, i
         vbos.extend(rijen)
     if vbos:
-        yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels)
+        yield verwerk_pand(aggregeer(vbos)[0], cfg, verrijking, kort, gekozen[eerste_i].ophaaldatum, labels,
+                           vergunningen)
 
 
 def in_voorraad(pand: dict, cfg: dict) -> bool:

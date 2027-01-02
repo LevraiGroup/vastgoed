@@ -261,7 +261,7 @@ class Prijzen(unittest.TestCase):
     def test_echte_config_heeft_kvk_en_kadaster(self):
         prijzen, afgekeurd, melding = betaald.lees_config(BASIS / "config.yaml")
         self.assertEqual((melding, afgekeurd), ("", {}))
-        self.assertEqual(prijzen["kvk"], betaald.Prijs("KVK", 2, "KVK_API_KEY"))
+        self.assertEqual(prijzen["kvk"], betaald.Prijs("KVK", 0, "KVK_API_KEY"))
         self.assertEqual(prijzen["kadaster_koopsom"], betaald.Prijs("Kadaster Koopsom", 45, "KADASTER_KOOPSOM_KEY"))
         for p in prijzen.values():
             self.assertIs(type(p.cent), int)
@@ -273,6 +273,14 @@ class Prijzen(unittest.TestCase):
                     {"x": {"naam": "X", "prijs_cent": waarde, "sleutel_variabele": "X_KEY"}})
                 self.assertEqual(prijzen, {})
                 self.assertIn("prijs_cent", afgekeurd["x"])
+
+    def test_gratis_alleen_met_prijs_nul_en_het_woord_erbij(self):
+        for waarde, gratis, goed in ((0, True, True), (0, False, False), (0, "ja", False), (2, True, False), (None, True, False),
+                                     (False, True, False), (0.0, True, False)):
+            with self.subTest(waarde=waarde, gratis=gratis):
+                prijzen, afgekeurd = betaald.lees_prijzen(
+                    {"x": {"naam": "X", "prijs_cent": waarde, "gratis": gratis, "sleutel_variabele": "X_KEY"}})
+                self.assertEqual((list(prijzen), list(afgekeurd)), (["x"], []) if goed else ([], ["x"]))
 
     def test_sleutel_variabele_is_een_naam_geen_waarde(self):
         for var in ("", "sk-live-abc", None, "kvk api key"):

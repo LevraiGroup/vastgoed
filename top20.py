@@ -39,6 +39,8 @@ bewaard of verbegd word". Nova's lezingen N1-N4 en N7 (BACKLOG.md, "Top 20 en ve
 - De huidige leadscore telt een bewaard Kadaster-antwoord mee (VA-111, eigendom.py): ook "best eerst" bij het
   vullen gebruikt hem. Is het bestand met antwoorden onleesbaar, dan telt eigendom als onbekend (0 punten, de
   v1.1-regel) en zegt het log dat.
+- Een bewaard KVK-antwoord telt op dezelfde manier mee als leegstand van een winkel of kantoor (leegstand.py,
+  2027-01-02); kvk_controle.py zoekt het vanzelf op voor de hele werklijst.
 
 De top wordt bijgewerkt wanneer iemand hem opvraagt (GET /api/top in serve.py), onder één slot, en het bestand
 wordt alleen geschreven als er iets veranderde. Het bestand staat op blijvende opslag, nooit in de app-map:
@@ -67,6 +69,7 @@ from pathlib import Path
 import betaald  # amsterdam(): de Amsterdamse kloktijd zonder tijdzonedatabase
 import bewaard
 import eigendom
+import leegstand
 
 VAR_TOP = "VASTGOED_TOP"
 VAR_VOLUME = "RAILWAY_VOLUME_MOUNT_PATH"
@@ -168,6 +171,7 @@ def lees_werklijst(pad: Path) -> list[dict]:
             if not PAND_ID.fullmatch(pid):
                 continue
             leads.append({"id": pid, "leadscore": score,
+                          "gebruiksdoelen": rij.get("gebruiksdoelen") or "",   # winkel of kantoor: leegstand.py
                           **{k: (rij.get(k) or "") for k in LEADVELDEN if k != "leadscore"}})
     return leads
 
@@ -215,6 +219,7 @@ class Top:
                  klok=time.time, antwoorden=None, log=print):
         self.antwoorden = antwoorden   # betaald.Antwoorden (VA-84): de bewaarde Kadaster-antwoorden, voor VA-111
         self.verrijker = None          # topverrijking.Verrijker (VA-114): krijgt de top na elke bijwerking
+        self.kvk = None                # kvk_controle.Controle: krijgt de winkels en kantoren van de werklijst
         self.log = log
         self.pad = pad
         self.bewaard = bewaard_opslag
@@ -266,24 +271,27 @@ class Top:
             for lijst in ouder:   # per lijst de beste eerst; een pand telt één keer, met zijn nieuwste gegevens
                 over += sorted((l for l in lijst if l["id"] not in gezien), key=lambda l: -l["leadscore"])
                 gezien |= {l["id"] for l in lijst}
-            self._cache = {"sleutel": sleutel, "leads": nieuwste, "ouder": over, "maand": paden[0][0]}
+            ruimte = [l["id"] for l in nieuwste + over if leegstand.winkel_of_kantoor(l["gebruiksdoelen"])]
+            self._cache = {"sleutel": sleutel, "leads": nieuwste, "ouder": over, "maand": paden[0][0], "ruimte": ruimte}
         return self._cache["leads"], self._cache["ouder"], self._cache["maand"]
 
-    def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str], bool]:
+    def _eigendom(self, nu: float, cfg: dict) -> tuple[dict, set[str], bool, dict, dict]:
         """
         VA-111: per pand met een gedateerd antwoord of Koopsom "geen verkoop" zijn eigendomsregel; en VA-114: de
         panden met een bewaard Koopsom-antwoord (verrijkt). Onleesbaar: geen regels, niemand verrijkt, een logregel, en
-        False: wie al was afgevallen, is dan niet te herkennen, dus komt er even niemand bij.
+        False: wie al was afgevallen, is dan niet te herkennen, dus komt er even niemand bij. Daarna, uit dezelfde
+        lezing, de leegstandregels uit KVK (leegstand.py) en alle antwoorden per pand.
         """
         if self.antwoorden is None or getattr(self.antwoorden, "pad", None) is None:
-            return {}, set(), True
+            return {}, set(), True, {}, {}
         try:
             panden = eigendom.per_pand(self.antwoorden)
             regels = eigendom.regels_uit(panden, amsterdamse_dag(nu), cfg)
+            leeg = leegstand.kvk_regels(panden, set(self._cache.get("ruimte", ())), cfg)
         except Exception as fout:  # noqa: BLE001 - dan is eigendom onbekend, 0 punten: nooit geraden
             self.log(f"LET OP: bewaarde antwoorden niet te lezen voor de top 20 ({type(fout).__name__})", flush=True)
-            return {}, set(), False
-        return regels, {pid for pid, a in panden.items() if eigendom.GEEN_VERKOOP_BRON in a}, True
+            return {}, set(), False, {}, {}
+        return regels, {pid for pid, a in panden.items() if eigendom.GEEN_VERKOOP_BRON in a}, True, leeg, panden
 
     # -------------------------------------------------------------- bijwerken
     def stand(self) -> dict:
@@ -298,10 +306,11 @@ class Top:
         dag = amsterdamse_dag(nu)
         with self._slot:
             leads, ouder, maand = self._werklijst(ins["gebied"], ins["formule_vanaf"])
-            regels, verrijkt, leesbaar = self._eigendom(nu, ins["score"])
+            regels, verrijkt, leesbaar, leeg, antwoorden = self._eigendom(nu, ins["score"])
 
             def huidig(lead: dict, pid: str) -> dict:   # de CSV-waarden plus een bewaard Kadaster-antwoord (VA-111)
-                return eigendom.pas_toe(lead, regels[pid], ins["score"]) if pid in regels else dict(lead)
+                uit = eigendom.pas_toe(lead, regels[pid], ins["score"]) if pid in regels else dict(lead)
+                return leegstand.pas_toe(uit, leeg[pid], ins["score"]) if pid in leeg else uit   # plus KVK
 
             rauw = {l["id"]: l for l in leads}   # wat de CSV zegt, zonder VA-111
             leads = [{**huidig(l, l["id"]), "id": l["id"]} for l in leads]
@@ -362,11 +371,18 @@ class Top:
                 self.verrijker.meld([r["id"] for r in top], verrijkt)
             except Exception as fout:  # noqa: BLE001 - de top komt toch
                 self.log(f"LET OP: verrijking van de top 20 niet gemeld ({type(fout).__name__})", flush=True)
+        if self.kvk is not None and leesbaar:   # ook dit wacht nooit
+            try:
+                self.kvk.meld(self._cache["ruimte"][:], antwoorden)
+            except Exception as fout:  # noqa: BLE001 - de top komt toch
+                self.log(f"LET OP: KVK-controle niet gemeld ({type(fout).__name__})", flush=True)
         in_beeld = [r for r in top if punten(nu_lead[r["id"]]) >= ins["aanleveren"]]
         return {
             "ids": [r["id"] for r in in_beeld],
             "top": [{"id": r["id"], "binnen": r["binnen"], "in_werklijst": r["id"] in per_id, **nu_lead[r["id"]],
-                     "eigendom": regels.get(r["id"]), "verrijkt": r["id"] in verrijkt} for r in in_beeld],
+                     "eigendom": regels.get(r["id"]),
+                     "leegstand": leeg.get(r["id"]) if leegstand.telt(r["lead"]) else None,
+                     "verrijkt": r["id"] in verrijkt} for r in in_beeld],
             "in_onderzoek": len(top) - len(in_beeld),
             # "" = loopt; anders waarom het nu stilligt (topverrijking.Verrijker.wacht, of 'uit' zonder verrijker)
             "onderzoek_wacht": self.verrijker.wacht() if self.verrijker is not None else "uit",

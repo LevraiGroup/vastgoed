@@ -14,6 +14,8 @@ from pathlib import Path
 BASIS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASIS))
 
+import yaml  # noqa: E402
+
 import betaald  # noqa: E402
 import build_dashboard  # noqa: E402
 from bronnen import kvk  # noqa: E402
@@ -44,10 +46,18 @@ class KnopDoorDeBewaker(unittest.TestCase):
         self.map = Path(tempfile.mkdtemp())
         self.omg = {"VASTGOED_GROOTBOEK": str(self.map / "grootboek.json"), "KVK_API_KEY": "fictief"}
 
-    def bewaker(self, nep, omg=None):
+    def config(self, cent):
+        """config.yaml met KVK als betaalde bron: de weekteller moet blijven kloppen als KVK ooit geld gaat vragen."""
+        cfg = yaml.safe_load((BASIS / "config.yaml").read_text(encoding="utf-8"))
+        cfg["betaalde_bronnen"]["kvk"].update(prijs_cent=cent, gratis=False)
+        pad = self.map / "config.yaml"
+        pad.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+        return pad
+
+    def bewaker(self, nep, omg=None, config=None):
         bron = betaald.Bron(aantal=kvk.aantal_bevragingen,
                             zoek=lambda pand, s: kvk.zoek_voor_bewaker(pand, s, {}, http_get=nep))
-        return betaald.Bewaker(omg or self.omg, BASIS / "config.yaml", BASIS / "output", BASIS, time.time,
+        return betaald.Bewaker(omg or self.omg, config or self.config(2), BASIS / "output", BASIS, time.time,
                                bronnen={"kvk": bron}, log=lambda *_: None)
 
     def adressen(self):
@@ -68,6 +78,13 @@ class KnopDoorDeBewaker(unittest.TestCase):
         self.assertEqual((status, j2["kosten_cent"], j2.get("onthouden")), (200, 0, True))
         self.assertEqual(j2["resterend_cent"], betaald.PLAFOND_CENT - 2 * n)
         self.assertEqual(len(nep.aanroepen), n)  # geen nieuwe call
+
+    def test_met_de_echte_config_kost_een_klik_niets_ook_als_de_week_op_is(self):
+        nep = Nep(antwoord("Fictief BV"))
+        bw = self.bewaker(nep, {**self.omg, "VASTGOED_WEEKLIMIET_CENT": "1"}, BASIS / "config.yaml")
+        status, j = bw.zoek("kvk", PAND)
+        self.assertEqual((status, j["kosten_cent"], j["resterend_cent"]), (200, 0, 1))
+        self.assertEqual(len(nep.aanroepen), self.adressen())
 
     def test_fout_wordt_niet_onthouden_en_blijft_geteld(self):
         nep = Nep((500, b""))
@@ -122,13 +139,13 @@ class GrootboekOpHetVolume(unittest.TestCase):
 
 class KnopOpHetDashboard(unittest.TestCase):
     def test_prijs_uit_config(self):
-        self.assertEqual(build_dashboard.kvk_blok()["prijs"], 2)
+        self.assertEqual(build_dashboard.kvk_blok()["prijs"], 0)
 
     def test_pagina_heeft_de_knop(self):
         html = (BASIS / "design" / "index.html").read_text(encoding="utf-8")
         self.assertIn("function kvkSectie", html)
         self.assertIn('"/api/opzoeken"', html)
-        self.assertEqual(payload_uit(html)["kvk"]["prijs"], 2)
+        self.assertEqual(payload_uit(html)["kvk"]["prijs"], 0)
 
     def test_elk_pand_dezelfde_telling_als_de_server(self):
         html = (BASIS / "design" / "index.html").read_text(encoding="utf-8")

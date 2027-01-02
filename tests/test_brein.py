@@ -201,6 +201,7 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         cfg["drempels"]["werklijst_max"] = 700
         cfg["drempels"]["score_min_aanleveren"] = 77
         cfg["score"]["leegstand"] = 17
+        cfg["score"]["leegstand_kvk"] = 7
         cfg["score"]["locatie"]["secundair"] = 13
         cfg["score"]["eigendom"][0]["langer_dan"] = 33
         cfg["score"]["oppervlakte"][0]["tot_en_met"] = 140
@@ -212,7 +213,7 @@ class GetallenEnRegelsUitDeBouw(unittest.TestCase):
         cfg["uitsluitingen"]["status_uitsluiten"] = ["Pand gesloopt", "Nep status"]
         _, p = bouw(cfg)
         z = tekst(p.zichtbaar)
-        for verwacht in ("bij 11 punten of meer", "een lead bij 77 punten of meer", "geen bevestiging.+17",
+        for verwacht in ("bij 11 punten of meer", "een lead bij 77 punten of meer", "leegstandvergunning van de gemeente 17, een winkel of kantoor zonder ingeschreven bedrijf bij KVK 7.+17",
                          "secundaire stad 13.", "Langer dan 33 jaar 15", "Tot en met 140 m² 5", "13 punten: Zwolle.",
                          "buiten de 11 steden van Levrai",
                          "A+ · Direct beoordelen voor acquisitie90+", "3 tot en met 17 woningen", "150–1.200 m²",

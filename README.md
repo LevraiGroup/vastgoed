@@ -265,7 +265,7 @@ Railway-variabelen, die Ayman zet; er staat nooit een waarde in git:
 | `VASTGOED_VENSTER_MIN` | binnen hoeveel minuten die mislukte inlogs tellen | 15 |
 | `VASTGOED_BLOKKADE_MIN` | hoeveel minuten een adres daarna dicht is | 15 |
 | `VASTGOED_GROOTBOEK` | pad naar het weekgrootboek van betaalde opzoekingen (VA-54), op een Railway-volume; nooit binnen de app-map, want die wordt bij elke deploy vervangen. In dezelfde map staat `opgezocht_betaald.json`: elk geslaagd betaald antwoord per bron en pand (VA-84, Ayman 12-08), zodat een pand dat al is opgezocht het antwoord met datum gratis weer toont; alleen "Opnieuw opzoeken" betaalt. **Privacy (Ayman's besluit, 12-08): dat bestand bevat namen en adressen van eigenaren uit Kadaster.** Het staat alleen op het volume, nooit in git of de app-map, en namen komen nooit in het grootboek of het log | `grootboek_betaald.json` in `RAILWAY_VOLUME_MOUNT_PATH` (VA-56); zonder beide wordt elke betaalde opzoeking geweigerd |
-| `KVK_API_KEY` | sleutel voor de KVK-knop per pand (VA-56); 2 cent per adres, binnen de €80 per week | geen: zonder sleutel zegt de knop dat KVK niet is ingesteld |
+| `KVK_API_KEY` | sleutel voor de KVK-knop per pand (VA-56) en de automatische controle op leegstand; zoeken kost niets per vraag | geen: zonder sleutel zegt de knop dat KVK niet is ingesteld |
 | `KVK_BASIS` | `https://api.kvk.nl/api/v2` voor echte gegevens | leeg = de gratis testomgeving van KVK (verzonnen bedrijven) |
 | `VASTGOED_WEEKLIMIET_CENT` | lager weekplafond voor alle betaalde bronnen samen, in centen; hoger dan 8000 wordt genegeerd | 8000 |
 | `KVK_API_KEY` | sleutel van KVK (naam staat in `config.yaml`, `betaalde_bronnen`) | geen: dan is KVK "niet ingesteld" |
@@ -338,7 +338,7 @@ maximum, "hoog" ongeveer 75%, "middelhoog" ongeveer 50%, "laag" 0.
 | Onderdeel | Max. | Punten |
 |---|---|---|
 | Locatie en verkoopbaarheid | 25 | hoogste prioriteit 25, secundair 19 |
-| Leegstand | 20 | BAG "buiten gebruik" 20, een aanwijzing; anders onbekend |
+| Leegstand | 20 | automatisch, altijd een aanwijzing: BAG "buiten gebruik" 20; leegstandvergunning van de gemeente 20; winkel of kantoor zonder ingeschreven bedrijf (KVK) 10; anders onbekend |
 | Eigendomsduur | 15 | langer dan 30 jaar 15, 20–30 jaar 11, 15–20 jaar 8, korter 0; onbekend tot het Kadaster antwoordt |
 | Renovatiebehoefte | 15 | geen bron voor de onderhoudsstaat; label F of G én bouwjaar vóór 1970 is een aanwijzing: 11 |
 | Energielabel | 10 | F of G 10, D of E 8, beter 0; geen label is onbekend |
@@ -349,6 +349,22 @@ maximum, "hoog" ongeveer 75%, "middelhoog" ongeveer 50%, "laag" 0.
 Onbekend levert 0 punten op en staat per pand in de score-opbouw en in de kolom `onbekende_criteria`. Een aanwijzing
 heet overal "indicatief" of "aanwijzing", nooit een feit. Bronnen die Levrai noemt en die er nog niet zijn: WOZ,
 marktwaarden, straatbeeld of onderhoudsstaat, het monumentenregister, bevestigde leegstand en of een pand te koop staat.
+
+**Leegstand, zonder handwerk** (Ayman 2027-01-02). Geen openbare bron zegt van elke woning of hij leegstaat; dit zijn de
+tekens die er wel zijn. Er is niets in te vullen of te bevestigen.
+
+- `leegstandvergunning.py`, in de maandrun: wie een leegstaande woning tijdelijk wil verhuren, heeft een vergunning nodig
+  (Leegstandwet). Gemeenten die dat met adres bekendmaken (vooral Eindhoven, Tilburg en Nijmegen), staan op overheid.nl:
+  open data, gratis, zonder sleutel. De run haalt de laatste `maanden` op (`config.yaml`,
+  `bronnen.leegstandvergunning`), houdt per adres de nieuwste bekendmaking over en leest van een besluit ook de
+  tekst, want een weigering of intrekking staat vaak niet in de titel en telt niet. Daarna legt hij ze op postcode,
+  huisnummer en toevoeging naast de BAG. Het bestand `leegstandvergunning_<snapshotdatum>.json` staat in de datamap en
+  wordt nooit overschreven. Lukt het ophalen niet, dan gaat de maandrun door met een LET OP.
+- `kvk_controle.py`, op de server: elk pand op de werklijst met een winkel- of kantoorfunctie wordt vanzelf bij KVK
+  opgezocht, en na 30 dagen opnieuw. Staat er op geen enkel adres een bedrijf, dan geeft `leegstand.py`
+  `score.leegstand_kvk` punten. Zoeken bij KVK kost niets per vraag. De controle staat stil zonder sleutel, in de
+  testomgeving van KVK (verzonnen bedrijven) en zodra `betaalde_bronnen.kvk` niet meer gratis is. Het serverlog zegt bij
+  het opstarten of hij aan staat.
 
 **Kandidaat en lead.** De werklijst bevat kandidaten vanaf `drempels.score_min_voor_werklijst` (55). Levrai krijgt
 alleen leads vanaf `drempels.score_min_aanleveren` (70). Zonder eigendomsduur haalt bijna geen pand de 70, dus:
@@ -610,8 +626,8 @@ Twee stappen, beide met `ep_online.py`, en een map die een instelling is
   Met `actief: false` heeft het record die velden niet. **`telt_mee: false`** houdt de score gelijk:
   de regel in de score-opbouw zegt dan "telt nog niet mee in de score". VA-101 zet hem aan.
 
-**Geparkeerd in [TOEKOMSTVERBETERINGEN.md](TOEKOMSTVERBETERINGEN.md):** leegstand via KVK
-(koppeling getest en werkend, wacht op productiesleutel) en verkoophistorie via Kadaster
+**Uit [TOEKOMSTVERBETERINGEN.md](TOEKOMSTVERBETERINGEN.md):** leegstand via KVK is sinds 2027-01-02 gebouwd
+(`kvk_controle.py`). Geparkeerd: verkoophistorie via Kadaster
 Koopsom (betaald; sinds 2026-12-03 per pand op te zoeken met de Kadaster-knop, VA-59/83; telt sinds VA-111 mee als eigendomsduur). Sinds VA-108 is de leadscore zelf een 0–100-score (`schaal_max` 100).
 
 Het **dedup-register** (briefing sectie 7 stap 4) is gebouwd: zie "Dedup-register" hierboven.

@@ -5,7 +5,7 @@ bevat genoeg detail om het later zonder heronderzoek te bouwen.
 
 ---
 
-## 1. Leegstand via KVK Handelsregister  *(getest, werkt — wacht op productiesleutel)*
+## 1. Leegstand via KVK Handelsregister  *(gebouwd 2027-01-02: `kvk_controle.py` en `leegstand.py`, zie README; hieronder de oude proef)*
 
 **Idee:** een commercieel pand (winkel/kantoor/bedrijf) zónder actieve KVK-vestiging op
 het adres is een sterk leegstand-signaal. Vult precies het gat dat BAG laat vallen: BAG

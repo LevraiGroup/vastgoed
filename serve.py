@@ -29,6 +29,7 @@ met een geldige sessie. Het bestand staat in VASTGOED_BEWAARD of anders in bewaa
 Railway-volume (RAILWAY_VOLUME_MOUNT_PATH); zie bewaard.py.
 De top 20 (VA-112) via GET /api/top: VASTGOED_TOP, anders top20.json op hetzelfde volume; zie top20.py. Wie erin
 komt, krijgt één keer vanzelf Kadaster Koopsom (VA-114, topverrijking.py, achtergronddraad, door betaald.py heen).
+Elke winkel en elk kantoor op de werklijst wordt vanzelf bij KVK gecontroleerd op leegstand (kvk_controle.py, gratis).
 
 Betaalslot (Ayman 11-29, "lock op de gehele dashboard vanwege ontbreken betaling"): staat in
 config.yaml `betaalslot.actief` op true, dan geeft de server op elk pad alleen de slotpagina, ingelogd
@@ -61,6 +62,7 @@ from urllib.parse import parse_qs, urlsplit
 import betaald
 import bewaard
 import eigendom
+import kvk_controle
 import leads as leadsmod
 import top20
 import topverrijking
@@ -855,6 +857,8 @@ def maak_server(poort: int, host: str = "0.0.0.0", map_: Path = DESIGN,
     if top.aan and bewaker.grootboek.pad is not None:   # VA-114: Koopsom voor wie in de top komt, in de achtergrond
         top.verrijker = topverrijking.Verrijker(bewaker, klok=klok, log=log or functools.partial(print, flush=True),
                                                 start=verrijk_start)
+    top.kvk = kvk_controle.Controle(bewaker, omgeving, klok=klok, log=log or functools.partial(print, flush=True),
+                                    start=verrijk_start)   # Ayman 2027-01-02: leegstand van winkels en kantoren, vanzelf
     slot = lees_betaalslot(config) if betaalslot is None else betaalslot
     handler = functools.partial(Handler, directory=str(map_), instellingen=instellingen,
                                 sessies=sessies, pogingen=pogingen, bewaker=bewaker, opslag=opslag,
@@ -903,6 +907,8 @@ def main() -> int:
           f"{'' if op.aan else ' (' + op.reden + ')'}.", flush=True)
     ld = server.leads
     print(f"Leadadministratie: {ld.pad if ld.aan else 'uit (' + ld.reden + ')'}.", flush=True)
+    kc = server.top.kvk
+    print(f"KVK-controle op leegstand: {'aan' if kc.aan else 'uit (' + kc.reden + ')'}.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

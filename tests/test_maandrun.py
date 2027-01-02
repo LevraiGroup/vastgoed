@@ -106,6 +106,14 @@ class Keten(unittest.TestCase):
         pad = self.project / "config.yaml"
         cfg = yaml.safe_load(pad.read_text(encoding="utf-8"))
         cfg["bronnen"]["energielabel"]["actief"] = False
+        cfg["bronnen"]["leegstandvergunning"]["actief"] = False   # nooit het netwerk
+        pad.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    def vergunning_uit(self):
+        """De config zoals in git, maar zonder de bekendmakingen: deze test gaat nooit het netwerk op."""
+        pad = self.project / "config.yaml"
+        cfg = yaml.safe_load(pad.read_text(encoding="utf-8"))
+        cfg["bronnen"]["leegstandvergunning"]["actief"] = False
         pad.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
     def gpkg(self, codes):
@@ -218,6 +226,7 @@ class Keten(unittest.TestCase):
     def test_energielabel_aan_met_maandbestand_koppelt_en_bouwt_de_maand(self):
         # Zonder sleutel, met een maandbestand in de labelmap van de datamap: ophalen wordt overgeslagen (LET OP),
         # koppel schrijft de labels van de nieuwe snapshot, en run_proef.py en het dashboard draaien.
+        self.vergunning_uit()
         labelmap = self.data / "energielabel"
         labelmap.mkdir(parents=True)
         maak_zip(labelmap / ZIPNAAM, csv_tekst())
@@ -274,6 +283,7 @@ class BeslissingenBasis(unittest.TestCase):
         self.cfg = copy.deepcopy(load_config())
         self.cfg["doelgebied"]["nederland"] = True
         self.cfg["bronnen"]["energielabel"]["actief"] = False  # de EP-online-stappen: zie Energielabel hieronder
+        self.cfg["bronnen"]["leegstandvergunning"]["actief"] = False  # zie Leegstandvergunning hieronder
         self.gedraaid: list[str] = []
         self.datamappen: list[Path] = []
         self.codes: dict[str, int] = {}
@@ -485,6 +495,35 @@ class Beslissingen(BeslissingenBasis):
         bron = (PROJECT / "maandrun.py").read_text(encoding="utf-8")
         for verboden in ("unlink", "os.remove", "rmtree", "rmdir", "os.replace", "rename"):
             self.assertNotIn(verboden, bron)
+
+
+class Leegstandvergunning(BeslissingenBasis):
+    """Ayman 2027-01-02: met de bron aan worden de bekendmakingen opgehaald voor run_proef; mislukken mag."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg["bronnen"]["leegstandvergunning"]["actief"] = True
+
+    def test_staat_tussen_ingest_en_run_proef_en_krijgt_de_snapshotdatum(self):
+        self.gpkg()
+        r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"]), (0, "gebouwd"), r["melding"])
+        self.assertEqual(self.gedraaid, ["ingest_gpkg.py", maandrun.VERGUNNING, "run_proef.py", "build_dashboard.py"])
+        keten = dict(maandrun.stappen(self.bron / "x.gpkg", DATUM, self.base, self.data, vergunning=True))
+        self.assertEqual(keten[maandrun.VERGUNNING][1:], ["ophalen", "--snapshot", DATUM])
+
+    def test_niet_opgehaald_dan_toch_een_werklijst_met_let_op(self):
+        self.gpkg()
+        self.uitvoer[maandrun.VERGUNNING] = ["LET OP: leegstandvergunningen niet opgehaald: geen antwoord."]
+        r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"]), (0, "gebouwd"), r["melding"])
+        self.assertEqual([w["stap"] for w in r["waarschuwingen"]], [maandrun.VERGUNNING])
+
+    def test_onvolledige_instelling_stopt_voor_de_eerste_stap(self):
+        self.gpkg()
+        self.cfg["bronnen"]["leegstandvergunning"]["maanden"] = 0
+        r, code = self.draai()
+        self.assertEqual((code, r["uitkomst"], self.gedraaid), (1, "config", []))
 
 
 class Energielabel(BeslissingenBasis):

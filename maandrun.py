@@ -18,6 +18,8 @@ Wat hij doet, met D = de datum van het nieuwste bag-light_<D>.gpkg in de bronmap
   maandbestand in de labelmap staat (met een LET OP in het resultaat); staat er geen, dan draait
   'ophalen' en stopt de keten met zijn melding. Bestaat het labelbestand van de snapshot al, dan
   wordt 'koppel' overgeslagen (het wordt nooit overschreven).
+  Staat bronnen.leegstandvergunning aan, dan haalt leegstandvergunning.py daarna de bekendmakingen van gemeenten op
+  (Ayman 2027-01-02). Lukt dat niet, dan gaat de keten door met een LET OP: leegstand is dan voor die bron onbekend.
 - Is er al een snapshot van D maar nog geen output/werklijst_nederland_<JJJJ-MM>.csv van die maand
   (een eerdere nacht stopte na de ingest, of de uitvoer is niet gepubliceerd): die snapshot wordt
   gebruikt en de ingest overgeslagen. Een tweede ingest zou geen fout geven maar een tweede
@@ -58,6 +60,7 @@ from typing import Callable
 import energielabels
 import ep_online
 import gpkg_ophalen
+import leegstandvergunning
 import nederland
 import snapshots
 from selectie import load_config, nl_tal
@@ -65,6 +68,7 @@ from selectie import load_config, nl_tal
 BASE = Path(__file__).parent
 SLEUTELS = ("data_map", "resultaat")  # beide verplicht in config.yaml maandrun
 OPHALEN, KOPPEL = "ep_online.py ophalen", "ep_online.py koppel"  # alleen met het energielabel aan (VA-74)
+VERGUNNING = "leegstandvergunning.py"  # alleen met bronnen.leegstandvergunning aan (Ayman 2027-01-02)
 WAARSCHUWING_BEGIN = ("LET OP", "WAARSCHUWING")
 
 # Een stap: (naam, argumenten na de Python-interpreter). De naam is het script, zo staat hij in elke melding.
@@ -126,16 +130,20 @@ def bewaakt(bron: Path, data: Path) -> set[Path]:
     return set(bron.glob("bag-light_*.gpkg")) | set(data.glob(f"{snapshots.LANDELIJK_BASIS}_*.sqlite"))
 
 
-def stappen(gpkg: Path, datum: str, base: Path, data: Path, vanaf: int = 0, label: bool = False) -> list[Stap]:
+def stappen(gpkg: Path, datum: str, base: Path, data: Path, vanaf: int = 0, label: bool = False,
+            vergunning: bool = False) -> list[Stap]:
     """
     De keten, vanaf stap 'vanaf' (0 = ingest). De ingest schrijft in de datamap, waar de rest leest.
-    Met 'label' (het energielabel aan) staan ophalen en koppelen van EP-online tussen ingest en run_proef.
+    Met 'label' (het energielabel aan) staan ophalen en koppelen van EP-online tussen ingest en run_proef, met
+    'vergunning' ook het ophalen van de leegstandvergunningen; dat laatste houdt de keten nooit tegen.
     """
     keten: list[Stap] = [
         ("ingest_gpkg.py", [str(base / "ingest_gpkg.py"), "--gpkg", str(gpkg), "--data", str(data)])]
     if label:
         keten += [(OPHALEN, [str(base / "ep_online.py"), "ophalen"]),
                   (KOPPEL, [str(base / "ep_online.py"), "koppel", "--snapshot", datum])]
+    if vergunning:
+        keten += [(VERGUNNING, [str(base / "leegstandvergunning.py"), "ophalen", "--snapshot", datum])]
     keten += [("run_proef.py", [str(base / "run_proef.py"), "--snapshot", datum]),
               ("build_dashboard.py", [str(base / "build_dashboard.py")])]
     return keten[vanaf:]
@@ -254,10 +262,11 @@ def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = dra
     r.update(maand=maand, werklijst=werklijst.name)
     try:
         label = label_aan(cfg)
-    except MaandrunFout as fout:
+        vergunning = leegstandvergunning.instellingen(cfg) is not None
+    except (MaandrunFout, leegstandvergunning.VergunningFout) as fout:
         return klaar("config", f"FOUT: {fout} Geen stap gedraaid.", 1)
     gpkg = bron / f"bag-light_{datum}.gpkg"
-    namen = [n for n, _ in stappen(gpkg, datum, base, data, label=label)]
+    namen = [n for n, _ in stappen(gpkg, datum, base, data, label=label, vergunning=vergunning)]
     if not snap_van_datum:
         if nieuwste_snap and nieuwste_snap > datum:
             return klaar("niets_te_doen", f"Niets te doen: de nieuwste snapshot ({landelijk[-1].pad.name}) is "
@@ -294,7 +303,7 @@ def maandrun(bron: Path, data: Path, base: Path, cfg: dict, draai: Draaier = dra
     # en zou pas na het tellen van alle VBO's (minuten op het echte bestand) stoppen.
     data.mkdir(parents=True, exist_ok=True)
 
-    for naam, argv in stappen(gpkg, datum, base, data, vanaf, label):
+    for naam, argv in stappen(gpkg, datum, base, data, vanaf, label, vergunning):
         if naam in overslaan:
             print(f"\nStap {naam} overgeslagen: {overslaan[naam]}.", flush=True)
             continue

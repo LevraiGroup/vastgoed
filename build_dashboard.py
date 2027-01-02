@@ -3144,7 +3144,7 @@ TEMPLATE = r"""<!-- @dsCard group="Levrai VASTGOED" name="Pandenselectie dashboa
 
       <p class="foothint">
         Klik op <b>Score-opbouw</b> in een pand om te zien waar elk punt vandaan komt ·
-        grijze criteria wachten op een extra databron (energielabel, verkoophistorie, leegstand).
+        grijze criteria zijn nog onbekend: de eigendomsduur komt van het Kadaster, leegstand wordt automatisch gecontroleerd.
       </p>
     </section>
 __BEWAARD__
@@ -3401,18 +3401,18 @@ if(PAYLOAD.bron===null){
 const CRIT = PAYLOAD.criteria || [];
 const opbouw = d => (d.ob || []).map(i => { const [label, punten, status, detail] = CRIT[i]; return {label, punten, status, detail}; });
 // r (VA-113): het item van dit pand uit /api/top, of niets. Dan telt wat de server rekende: zijn leadscore, klasse
-// en betrouwbaarheid, en de regel 'Eigendomsduur' uit een bewaard Kadaster-antwoord (VA-111). De
+// en betrouwbaarheid, de regel 'Eigendomsduur' uit een bewaard Kadaster-antwoord (VA-111) en 'Leegstand' uit KVK. De
 // pagina rekent zelf niets na; zonder r staat er wat de werklijst van deze maand zegt. 'Handmatige controle' komt
 // van de server als die het meestuurt; anders alleen uit de werklijst zolang klasse en betrouwbaarheid gelijk zijn.
 function opbouwHTML(d, r){
   const cls={behaald:"ok",niet:"miss",aftrek:"neg",inactief:"off"};
   const ic={behaald:"✓",niet:"✕",aftrek:"▼",inactief:"○"};
-  const e=r&&r.eigendom&&cls[r.eigendom.status]?r.eigendom:null;
+  const vers=[r&&r.eigendom,r&&r.leegstand].filter(e=>e&&cls[e.status]);
   const heeft=v=>v!=null&&v!=="";
   const raw=r&&heeft(r.leadscore)?r.leadscore:d.raw, kl=r&&heeft(r.klasse)?r.klasse:d.kl, bt=r&&heeft(r.betrouwbaarheid)?r.betrouwbaarheid:d.bt;
   const hc=!r?d.hc:typeof r.handmatige_controle==="boolean"?r.handmatige_controle:String(kl)===String(d.kl)&&String(bt)===String(d.bt)&&d.hc;
   const vrij=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);   // tekst van de server
-  const rows=opbouw(d).map(it=>e&&it.label===e.label?{label:it.label,punten:vrij(e.punten),status:e.status,detail:vrij(e.detail)}:it).map(it=>{
+  const rows=opbouw(d).map(it=>{const e=vers.find(e=>e.label===it.label);return e?{label:it.label,punten:vrij(e.punten),status:e.status,detail:vrij(e.detail)}:it;}).map(it=>{
     let pts;
     if(it.status==="behaald") pts=`+${it.punten}`;
     else if(it.status==="aftrek") pts=`${it.punten}`;
@@ -3561,11 +3561,11 @@ function kvkSectie(d) {
   sec.append(maak("h3", null, KVK_T.kop), maak("p", null, KVK_T.uitleg));
   const uit = maak("div", "kvk-uit"); uit.setAttribute("aria-live", "polite");
   const n = d.kvk || 0, prijs = KVK.prijs;
-  if (!n || !prijs) { uit.appendChild(maak("p", null, KVK_T.geenAdres)); sec.appendChild(uit); return sec; }
-  const kost = euro(n * prijs);
+  if (!n || prijs == null) { uit.appendChild(maak("p", null, KVK_T.geenAdres)); sec.appendChild(uit); return sec; }
+  const kost = prijs ? euro(n * prijs) : KVK_T.gratis;   // 0: KVK rekent niets per vraag
   const knop = maak("button", null, `${KVK_T.knop} · ${kost}`); knop.type = "button";
-  knop.setAttribute("aria-label", `${KVK_T.knop}: ${adressenTekst(n)}, kost ${kost}`);
-  sec.append(knop, maak("p", "kvk-stand", `${adressenTekst(n)} × ${euro(prijs)} = ${kost}`), uit);
+  knop.setAttribute("aria-label", `${KVK_T.knop}: ${adressenTekst(n)}, ${prijs ? "kost " : ""}${kost}`);
+  sec.append(knop, maak("p", "kvk-stand", prijs ? `${adressenTekst(n)} × ${euro(prijs)} = ${kost}` : adressenTekst(n)), uit);
   const eerder = KVK_UIT.get(d.id); if (eerder) kvkUitkomst(uit, eerder, true);
   const herlabel = bewaardAntwoord(d, "kvk", KVK_UIT, sec, uit, knop,
     nog => `${nog ? KVK_T.opnieuw : KVK_T.knop} · ${kost}`, kvkUitkomst);
@@ -4381,7 +4381,7 @@ const TOP = (() => {
   // In de top: de cijfers van de server (ook VA-111) en "Nog niet verrijkt" (VA-114, alleen als verrijkt === false).
   // Erbuiten (r = null): weer zoals de werklijst van deze maand.
   function kleed(card, d, r) {
-    const sleutel = r ? JSON.stringify([r.leadscore, r.klasse, r.betrouwbaarheid, r.eigendom || null, r.verrijkt]) : "";
+    const sleutel = r ? JSON.stringify([r.leadscore, r.klasse, r.betrouwbaarheid, r.eigendom || null, r.leegstand || null, r.verrijkt]) : "";
     if ((card.dataset.top || "") === sleutel) return;
     if (sleutel) card.dataset.top = sleutel; else delete card.dataset.top;
     if (d.ob) {
@@ -6150,7 +6150,8 @@ BREIN_TEKST = {
     "score.locatie": "Locatie en verkoopbaarheid",
     "score.locatie.noot": "Stad met de hoogste prioriteit {loc_hoogste}, secundaire stad {loc_secundair}.",
     "score.leegstand": "Leegstand",
-    "score.leegstand.noot": "Nu: buiten gebruik volgens de BAG. Dat is een aanwijzing, geen bevestiging.",
+    "score.leegstand.noot": "Automatisch, altijd een aanwijzing: buiten gebruik volgens de BAG of een leegstandvergunning van de "
+                            "gemeente {leeg_vol}, een winkel of kantoor zonder ingeschreven bedrijf bij KVK {leeg_kvk}.",
     "score.eigendom": "Eigendomsduur",
     "score.eigendom.noot": "{eigendom}; korter 0. Komt per kandidaat uit het Kadaster; tot die tijd onbekend.",
     "score.renovatie": "Renovatiebehoefte",
@@ -6316,7 +6317,8 @@ def brein_blok(payload: dict, cfg: dict, maand: str | None, totalen: dict | None
         bj.append(f"Vóór {r['tot']} {r['punten']}" if not vorige else f"{vorige}–{r['tot'] - 1} {r['punten']}")
         vorige = r["tot"]
     ren = cfg_s["renovatie"]
-    woorden = {"loc_hoogste": nl_getal(cfg_s["locatie"]["hoogste"]),
+    woorden = {"leeg_vol": nl_getal(cfg_s["leegstand"]), "leeg_kvk": nl_getal(cfg_s.get("leegstand_kvk") or 0),
+               "loc_hoogste": nl_getal(cfg_s["locatie"]["hoogste"]),
                "loc_secundair": nl_getal(cfg_s["locatie"]["secundair"]),
                "eigendom": _trappen(cfg_s["eigendom"], lambda r: f"langer dan {r['langer_dan']} jaar").capitalize(),
                "ren_labels": _of(ren["labels"]), "ren_bouwjaar": str(ren["bouwjaar_voor"]),
@@ -6995,6 +6997,7 @@ KVK_TEKST = {
     "test": "Let op: dit is de testomgeving van KVK, met verzonnen bedrijven.",
     "opgezocht": "Opgezocht op {datum}.",
     "opnieuw": "Opnieuw opzoeken",
+    "gratis": "gratis",
 }
 
 
@@ -7100,10 +7103,11 @@ def eigenaar_blok() -> dict:
 def kvk_blok() -> dict:
     """Prijs per bevraging en de teksten voor de KVK-knop. Geen geldige prijs: geen knop (prijs null)."""
     try:
-        cent = load_config()["betaalde_bronnen"]["kvk"]["prijs_cent"]
+        blok = load_config()["betaalde_bronnen"]["kvk"]
+        cent, gratis = blok["prijs_cent"], blok.get("gratis") is True
     except Exception:  # noqa: BLE001 - zonder prijs geen knop; betaald.py weigert dan ook
-        cent = None
-    if isinstance(cent, bool) or not isinstance(cent, int) or cent < 1:
+        cent, gratis = None, False
+    if isinstance(cent, bool) or not isinstance(cent, int) or (cent != 0 if gratis else cent < 1):
         cent = None
     return {"prijs": cent, "tekst": KVK_TEKST}
 

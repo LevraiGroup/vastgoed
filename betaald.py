@@ -123,7 +123,8 @@ class Prijs:
 def lees_prijzen(blok) -> tuple[dict[str, Prijs], dict[str, str]]:
     """
     `betaalde_bronnen` uit config.yaml -> (bruikbare prijzen, {bron: waarom niet}).
-    Een prijs moet een heel getal van minstens 1 cent zijn; 2.0, "2", true of 0 telt niet.
+    Een prijs moet een heel getal van minstens 1 cent zijn; 2.0, "2", true of 0 telt niet. Een bron die niets per
+    vraag kost, zegt dat twee keer: prijs_cent 0 én gratis true (KVK, sinds 2027-01-02).
     """
     goed: dict[str, Prijs] = {}
     fout: dict[str, str] = {}
@@ -135,8 +136,9 @@ def lees_prijzen(blok) -> tuple[dict[str, Prijs], dict[str, str]]:
             fout[bron] = "geen blok met prijs_cent, naam en sleutel_variabele"
             continue
         cent = velden.get("prijs_cent")
-        if isinstance(cent, bool) or not isinstance(cent, int) or cent < 1:
-            fout[bron] = f"prijs_cent is {cent!r}, geen heel aantal centen van minstens 1"
+        gratis = velden.get("gratis") is True
+        if isinstance(cent, bool) or not isinstance(cent, int) or (cent != 0 if gratis else cent < 1):
+            fout[bron] = f"prijs_cent is {cent!r}, geen heel aantal centen van minstens 1" + (" (bij gratis: 0)" if gratis else "")
             continue
         naam = velden.get("naam")
         var = velden.get("sleutel_variabele")
