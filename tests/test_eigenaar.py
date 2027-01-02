@@ -23,7 +23,7 @@ PAND = {"bag_pand_id": "0503100000000001", "hoofdadres": "Nieuwstraat 20, 2611HK
         "gekoppelde_adressen": ["Nieuwstraat 20, 2611HK Delft", "Nieuwstraat 22A-2, 2611HK Delft",
                                 "Nieuwstraat 22a-2, 2611HK Delft", "Zonder Nummer, Delft"]}
 ADRES = "2611HK 20"
-PRODUCTEN = json.dumps({"products": [{"code": "rechten", "name": "Rechten", "price": "2.96"},
+PRODUCTEN = json.dumps({"products": [{"code": "rechten", "name": "Rechten", "price": "3.12"},
                                      {"code": "waarde", "name": "Koopsom", "price": "0.45"}]}).encode()
 PERSOON = {"naam": "Fictief", "voornamen": "Jan Pieter", "naamVoorvoegsel": "de", "adelijkeTitelOfPredikaat": None,
            "geboorteDatum": "1950-03-04T00:00:00", "geboortePlaats": "Nergensdorp", "indicatieOverleden": True,
@@ -210,9 +210,9 @@ class NietsGekocht(unittest.TestCase):
         self.assertEqual(self.nietsgekocht(nep(producten=(200, lijst))), eigenaar.GEEN_PRODUCT)
 
     def test_nooit_duurder_dan_prijs_cent(self):
-        lijst = json.dumps({"products": [{"code": "rechten", "name": "Rechten", "price": "2.97"}]}).encode()
+        lijst = json.dumps({"products": [{"code": "rechten", "name": "Rechten", "price": "3.13"}]}).encode()
         self.assertEqual(self.nietsgekocht(nep(producten=(200, lijst))),
-                         "Kadaster rekent € 2,97 voor Rechten, meer dan de ingestelde € 2,96. Er is niets gekocht.")
+                         "Kadaster rekent € 3,13 voor Rechten, meer dan de ingestelde € 3,12. Er is niets gekocht.")
 
     def test_prijs_als_tekst_of_getal(self):
         self.assertEqual([eigenaar.prijs_in_cent(p) for p in ("2.96", "2,96", 2.96, "0", "x", None, True, "-1")],
@@ -313,14 +313,14 @@ class Geboortegegevens(unittest.TestCase):
         self.assertNotIn("geboortegegevens_niet_bewaard", eigenaar.voor_opslag({"status": "geen", "rechten": []}))
 
     def test_config_staat_op_false(self):
-        self.assertEqual(eigenaar.lees_productinstelling(), (296, "rechten", False))
+        self.assertEqual(eigenaar.lees_productinstelling(), (312, "rechten", False))
 
 
 class Pagina(unittest.TestCase):
     def test_teksten_en_velden(self):
         import build_dashboard as bd
         blok = bd.eigenaar_blok()
-        self.assertEqual((blok["prijs"], blok["bewaarGeboorte"]), (296, False))
+        self.assertEqual((blok["prijs"], blok["bewaarGeboorte"]), (312, False))
         t = blok["tekst"]
         self.assertEqual((t["knop"], t["adresKnop"]), ("Zoek eigenaar op", "Zoek eigenaar van dit adres"))
         for st in ("geen", "adres_onbekend", "afgeschermd", "geweigerd", "sleutel_geweigerd", "limiet_kadaster", "fout"):
@@ -345,7 +345,7 @@ class Pagina(unittest.TestCase):
 
 
 class AchterDeBewaker(unittest.TestCase):
-    """Via betaald.Bewaker: één adres per klik, 296 cent, per pand en adres bewaard, geen naam in grootboek of log."""
+    """Via betaald.Bewaker: één adres per klik, 312 cent, per pand en adres bewaard, geen naam in grootboek of log."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -375,7 +375,7 @@ class AchterDeBewaker(unittest.TestCase):
         n = nep()
         b = self.bewaker(n)
         status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES)
-        self.assertEqual((status, antwoord["kosten_cent"], antwoord["adres"], len(kopen(n))), (200, 296, ADRES, 1))
+        self.assertEqual((status, antwoord["kosten_cent"], antwoord["adres"], len(kopen(n))), (200, 312, ADRES, 1))
         self.assertEqual(antwoord["resultaat"]["rechten"][0]["personen"][0]["geboortedatum"], "1950-03-04")
         boek = self.boek.read_text(encoding="utf-8")
         log = "\n".join(self.logs)
@@ -383,7 +383,7 @@ class AchterDeBewaker(unittest.TestCase):
             self.assertNotIn(geheim, boek)
             self.assertNotIn(geheim, log)
         post, = json.loads(boek)["weken"]["2026-W50"]
-        self.assertEqual((post["adres"], post["cent"], post["geleverd"]), (ADRES, 296, True))
+        self.assertEqual((post["adres"], post["cent"], post["geleverd"]), (ADRES, 312, True))
         bewaard = json.loads((self.boek.parent / betaald.ANTWOORDEN_BESTAND).read_text(encoding="utf-8"))
         per = bewaard["antwoorden"]["kadaster_eigenaar"][PAND["bag_pand_id"]]["adressen"]
         self.assertEqual(list(per), [ADRES])
@@ -400,7 +400,7 @@ class AchterDeBewaker(unittest.TestCase):
         b = self.bewaker(n)
         b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES)
         status, a = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres="2611HK 22A-2")
-        self.assertEqual((status, a["kosten_cent"], len(kopen(n))), (200, 296, 2))
+        self.assertEqual((status, a["kosten_cent"], len(kopen(n))), (200, 312, 2))
         per = b.opgeslagen(PAND["bag_pand_id"])["kadaster_eigenaar"]["adressen"]
         self.assertEqual(sorted(per), [ADRES, "2611HK 22A-2"])
 
@@ -409,7 +409,7 @@ class AchterDeBewaker(unittest.TestCase):
         b = self.bewaker(n)
         b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES)
         status, a = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES, opnieuw=True)
-        self.assertEqual((status, a["kosten_cent"], len(kopen(n))), (200, 296, 2))
+        self.assertEqual((status, a["kosten_cent"], len(kopen(n))), (200, 312, 2))
 
     def test_zonder_adres_of_vreemd_adres_niets(self):
         n = nep()
@@ -440,7 +440,7 @@ class AchterDeBewaker(unittest.TestCase):
 
     def test_de_zeventiende_van_de_week_wordt_geweigerd(self):
         b = self.bewaker(nep())
-        for i in range(27):  # 27 x 296 = 7992 <= 8000 (Ayman 12-10); 28 x 296 = 8288
+        for i in range(25):  # 25 x 312 = 7800 <= 8000 (Ayman 12-10); 26 x 312 = 8112
             self.assertEqual(b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES, opnieuw=True)[0], 200, i)
         status, antwoord = b.zoek("kadaster_eigenaar", PAND["bag_pand_id"], adres=ADRES, opnieuw=True)
         self.assertEqual(status, 429)
@@ -450,7 +450,7 @@ class AchterDeBewaker(unittest.TestCase):
 class Gekoppeld(unittest.TestCase):
     def test_in_config_en_in_de_bewaker_per_adres(self):
         prijzen, afgekeurd, melding = betaald.lees_config(BASIS / "config.yaml")
-        self.assertEqual(prijzen["kadaster_eigenaar"], betaald.Prijs("Kadaster eigenaar", 296, "KADASTER_EIGENAAR_KEY"))
+        self.assertEqual(prijzen["kadaster_eigenaar"], betaald.Prijs("Kadaster eigenaar", 312, "KADASTER_EIGENAAR_KEY"))
         bron = betaald.GEKOPPELD["kadaster_eigenaar"]
         self.assertIs(bron.adressen, eigenaar.adres_sleutels)
         self.assertIs(bron.opslag, eigenaar.voor_opslag)

@@ -270,8 +270,8 @@ betaalde_bronnen:
     sleutel_variabele: KADASTER_KOOPSOM_KEY
   kadaster_eigenaar:
     naam: "Kadaster eigenaar"
-    prijs_cent: 296             # per adres: Objectinformatie, product Rechten (eigenaren, recht, aandeel, adres
-                                # eigenaar), € 2,96 (Ayman 12-08). Eén klik = één adres (Ayman 12-09). Nooit meer:
+    prijs_cent: 312             # per adres: Objectinformatie, product Rechten (eigenaren, recht, aandeel, adres
+                                # eigenaar), € 3,12 sinds 2027 (Kadaster's productlijst, gezien 2027-01-02; was € 2,96). Eén klik = één adres (Ayman 12-09). Nooit meer:
                                 # rekent Kadaster's productlijst meer, dan wordt niets gekocht
     productcode: "rechten"      # Kadaster's code uit GET /objectinformatieapi/api/v1/products (bronnen/eigenaar.py)
     bewaar_geboortegegevens: false  # true = geboortedatum, geboorteplaats en overlijden ook in opgezocht_betaald.json.

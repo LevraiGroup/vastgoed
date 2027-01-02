@@ -3775,7 +3775,7 @@ function openPand(d, opener) {
   romp.appendChild(links);
   romp.appendChild(kvkSectie(d));   // VA-56: de KVK-knop, met de prijs vóór de klik
   romp.appendChild(kadasterSectie(d));   // VA-83: de Kadaster-knop, € 0,45 vóór de klik
-  romp.appendChild(eigenaarSectie(d));   // Ayman 12-09: eerst de adressen, dan per adres de eigenaar (€ 2,96)
+  romp.appendChild(eigenaarSectie(d));   // Ayman 12-09: eerst de adressen, dan per adres de eigenaar (prijs uit config.yaml)
   romp.appendChild(LD.sectie(d));   // Ayman 12-03: aangeschreven, gebeld, uitkomst, opbrengst
   const dl = maak("dl", "pand-velden");
   det.w.forEach((nr, i) => {
