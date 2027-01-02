@@ -120,6 +120,10 @@
   .vergeten:hover{text-decoration-thickness:2px}
   .vergeten:focus-visible{outline:2px solid var(--s1);outline-offset:3px;border-radius:4px}
   .voet{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2)}
+  .maker{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2)}
+  .maker a{color:var(--link);font-weight:600;text-underline-offset:3px}
+  .maker a:hover{text-decoration-thickness:2px}
+  .maker a:focus-visible{outline:2px solid var(--s1);outline-offset:3px;border-radius:4px}
 
   @media (max-width: 899px){
     .login{grid-template-columns:minmax(0,1fr);min-height:0}
@@ -211,6 +215,7 @@
       <!-- Variant A (zoals op het bord): alleen bouwen als VA-53 bestaat. Variant B: geen link, de voetregel zegt bij wie je moet zijn. -->
       <a class="vergeten" id="vergeten" href="#vergeten" hidden>Wachtwoord vergeten?</a>
       <p class="voet" id="voet">Alleen voor medewerkers van Levrai Group. Wachtwoord vergeten of geen toegang? Vraag het je beheerder.</p>
+      <p class="maker">Gemaakt door <a href="https://fortunas.nl" target="_blank" rel="noopener">Fortunas.nl</a></p>
     </form>
   </main>
 </div>
@@ -282,6 +287,7 @@
       <tr><td class="k">vergeten_link</td><td>Wachtwoord vergeten?</td><td>Variant A: link onder de knop</td><td class="nee">nee — pas met VA-53 (e-mail); een link naar niets belooft wat het product niet doet</td></tr>
       <tr><td class="k">voet_a</td><td>Alleen voor medewerkers van Levrai Group. Geen toegang? Vraag het je beheerder.</td><td>Voetregel bij variant A</td><td class="nee">alleen met variant A</td></tr>
       <tr><td class="k">voet_b</td><td>Alleen voor medewerkers van Levrai Group. Wachtwoord vergeten of geen toegang? Vraag het je beheerder.</td><td>Voetregel bij variant B (geen link)</td><td class="ja">ja, voorstel tot Q23 beantwoord is</td></tr>
+      <tr><td class="k">maker</td><td>Gemaakt door Fortunas.nl</td><td>Onder de voetregel, op elk formaat; "Fortunas.nl" linkt naar https://fortunas.nl in een nieuw tabblad (Ayman, 2027-01-02)</td><td class="ja">ja</td></tr>
     </table>
   </div>
 

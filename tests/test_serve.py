@@ -165,6 +165,7 @@ class ZonderSessie(Server):
         self.assertIn("<title>Inloggen · Levrai Vastgoed</title>", tekst)
         self.assertIn('action="/login"', tekst)
         self.assertNotIn("{{", tekst)
+        self.assertIn('Gemaakt door <a href="https://fortunas.nl" target="_blank" rel="noopener">Fortunas.nl</a>', tekst)
         self.assertIn("no-store", koppen["Cache-Control"])
 
     def test_head_lekt_niets(self):
